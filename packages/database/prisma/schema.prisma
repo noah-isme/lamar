@@ -1,0 +1,113 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Profile {
+  id        String   @id @default(cuid())
+  fullName  String?
+  headline  String?
+  email     String?
+  phone     String?
+  address   String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  education       Education[]
+  experiences     Experience[]
+  projects        Project[]
+  skills          Skill[]
+  preferences     Preference?
+  answerBankItems AnswerBankItem[]
+  cvDocuments     CvDocument[]
+}
+
+model Education {
+  id          String  @id @default(cuid())
+  profileId   String
+  institution String
+  degree      String?
+  major       String?
+  startYear   Int?
+  endYear     Int?
+  profile     Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+}
+
+model Experience {
+  id          String    @id @default(cuid())
+  profileId   String
+  company     String
+  role        String
+  description String?
+  startDate   DateTime?
+  endDate     DateTime?
+  profile     Profile   @relation(fields: [profileId], references: [id], onDelete: Cascade)
+}
+
+model Project {
+  id          String  @id @default(cuid())
+  profileId   String
+  name        String
+  description String?
+  techStack   String?
+  role        String?
+  profile     Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+}
+
+model Skill {
+  id        String  @id @default(cuid())
+  profileId String
+  name      String
+  category  String?
+  profile   Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+}
+
+model Preference {
+  id                   String  @id @default(cuid())
+  profileId            String  @unique
+  expectedSalary        String?
+  availability          String?
+  relocationPreference  String?
+  currentEmployment     String?
+  contractStatus        String?
+  partTimeStatus        String?
+  profile               Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+}
+
+model AnswerBankItem {
+  id          String   @id @default(cuid())
+  profileId   String
+  question    String
+  answer      String
+  category    String
+  isSensitive Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  profile     Profile  @relation(fields: [profileId], references: [id], onDelete: Cascade)
+}
+
+model CvDocument {
+  id            String   @id @default(cuid())
+  profileId     String
+  fileName      String
+  rawText       String
+  extractedJson String?
+  createdAt     DateTime @default(now())
+  profile       Profile  @relation(fields: [profileId], references: [id], onDelete: Cascade)
+}
+
+model GeneratedAnswer {
+  id           String   @id @default(cuid())
+  question     String
+  answer       String
+  category     String
+  confidence   String
+  sensitivity  String
+  evidenceJson String?
+  approved     Boolean  @default(false)
+  createdAt    DateTime @default(now())
+}

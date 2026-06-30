@@ -1,0 +1,20 @@
+{
+  "name": "@lamar/document",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "docxtemplater": "^3.60.0",
+    "mammoth": "^1.10.0",
+    "pizzip": "^3.2.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.0"
+  }
+}

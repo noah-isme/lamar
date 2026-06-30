@@ -1,0 +1,14 @@
+node_modules
+.next
+out
+dist
+coverage
+.env
+*.db
+*.db-journal
+*.sqlite
+*.sqlite-journal
+*.tsbuildinfo
+playwright-report
+test-results
+.DS_Store
