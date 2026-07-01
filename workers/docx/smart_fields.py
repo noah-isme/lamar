@@ -1,0 +1,389 @@
+#!/usr/bin/env python3
+"""Smart DOCX field detection and filling worker for LAMAR."""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any, Iterable, Literal
+
+try:
+    from docx import Document
+except ModuleNotFoundError as exc:
+    print(
+        json.dumps(
+            {
+                "error": "python-docx is not installed. Install workers/docx/requirements.txt before using Smart Field Detection."
+            }
+        ),
+        file=sys.stderr,
+    )
+    raise SystemExit(2) from exc
+
+
+Confidence = Literal["high", "medium", "low"]
+DetectionStrategy = Literal[
+    "same_row_next_empty_cell",
+    "next_row_empty_cell",
+    "paragraph_after_colon",
+    "next_empty_paragraph",
+    "checkbox_group",
+    "question_followed_by_blank_row",
+]
+
+
+@dataclass
+class DocumentLocation:
+    blockType: Literal["table", "paragraph"]
+    blockIndex: int
+    rowIndex: int | None = None
+    cellIndex: int | None = None
+    paragraphIndex: int | None = None
+
+
+@dataclass
+class AnswerTarget:
+    location: DocumentLocation
+    mode: Literal["replace", "append_after_colon", "checkbox"]
+
+
+@dataclass
+class FieldCandidate:
+    id: str
+    labelText: str
+    normalizedLabel: str
+    category: str
+    answerTarget: AnswerTarget
+    detectionStrategy: DetectionStrategy
+    confidence: Confidence
+    isSensitive: bool
+
+
+PROFILE_ALIASES: dict[str, list[str]] = {
+    "fullName": ["nama lengkap", "nama pelamar", "full name", "name"],
+    "birthPlace": ["tempat lahir", "birth place", "place of birth"],
+    "birthDate": ["tanggal lahir", "birth date", "date of birth", "dob"],
+    "idNumber": ["nomor ktp", "no ktp", "nik", "national id", "passport", "sim", "license number"],
+    "addressKtp": ["alamat ktp", "address ktp", "ktp address"],
+    "addressDomicile": ["alamat domisili", "domicile address", "current address"],
+    "address": ["alamat", "address"],
+    "phone": ["nomor hp", "no hp", "telepon", "phone", "mobile", "whatsapp"],
+    "email": ["email", "e-mail", "alamat email"],
+    "availability": ["kapan mulai", "mulai bekerja", "availability", "available to start", "when can you start"],
+    "expectedSalary": ["gaji yang diharapkan", "ekspektasi gaji", "expected salary", "salary expectation"],
+    "relocation": ["bersedia ditempatkan", "relokasi", "luar kota", "relocation", "outside city"],
+    "currentEmployment": ["sedang bekerja", "current employment", "current employer"],
+    "contractStatus": ["kontrak", "ikatan kerja", "terikat kontrak", "contract status"],
+    "partTimeStatus": ["part time", "paruh waktu", "pekerjaan sampingan", "side job"],
+    "legalHistory": ["polisi", "pidana", "kriminal", "legal history", "criminal", "police"],
+    "healthHistory": ["sakit", "penyakit", "kesehatan", "rawat inap", "health history", "medical", "illness"],
+}
+
+CATEGORY_ALIASES: dict[str, str] = {
+    "availability": "availability",
+    "expectedSalary": "salary_expectation",
+    "relocation": "relocation",
+    "currentEmployment": "current_employment",
+    "contractStatus": "contract_status",
+    "partTimeStatus": "part_time_work",
+    "legalHistory": "legal_history",
+    "healthHistory": "health_history",
+}
+
+SENSITIVE_KEYS = {
+    "idNumber",
+    "addressKtp",
+    "addressDomicile",
+    "address",
+    "phone",
+    "email",
+    "relocation",
+    "expectedSalary",
+    "currentEmployment",
+    "contractStatus",
+    "partTimeStatus",
+    "legalHistory",
+    "healthHistory",
+    "legal_history",
+    "health_history",
+    "salary_expectation",
+    "relocation",
+    "current_employment",
+    "contract_status",
+    "part_time_work",
+    "personal_data",
+}
+
+QUESTION_HINTS = (
+    "?",
+    "apakah",
+    "bersedia",
+    "kapan",
+    "mengapa",
+    "jelaskan",
+    "have you",
+    "are you",
+    "when can",
+    "why",
+)
+
+
+def normalize_text(value: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[^\w\s@.+/-]", " ", value.lower())).strip()
+
+
+def visible_text(value: str) -> str:
+    return re.sub(r"\s+", " ", value).strip()
+
+
+def is_empty(value: str) -> bool:
+    cleaned = visible_text(value).replace("_", "").replace(".", "").replace("-", "")
+    return cleaned == ""
+
+
+def split_label(value: str) -> str:
+    text = visible_text(value)
+    if ":" in text:
+        return text.split(":", 1)[0].strip()
+    return text
+
+
+def map_label(label: str) -> tuple[str, Confidence]:
+    normalized = normalize_text(split_label(label))
+
+    for key, aliases in PROFILE_ALIASES.items():
+        for alias in aliases:
+            normalized_alias = normalize_text(alias)
+            if normalized == normalized_alias:
+                return CATEGORY_ALIASES.get(key, key), "high"
+
+    for key, aliases in PROFILE_ALIASES.items():
+        for alias in aliases:
+            normalized_alias = normalize_text(alias)
+            if normalized_alias in normalized or normalized in normalized_alias:
+                return CATEGORY_ALIASES.get(key, key), "medium"
+
+    if any(hint in normalized for hint in QUESTION_HINTS) or label.strip().endswith("?"):
+        return "other", "low"
+
+    return "other", "low"
+
+
+def candidate_id(location: DocumentLocation, strategy: DetectionStrategy) -> str:
+    parts = [location.blockType, str(location.blockIndex), strategy]
+    if location.rowIndex is not None:
+        parts.append(f"r{location.rowIndex}")
+    if location.cellIndex is not None:
+        parts.append(f"c{location.cellIndex}")
+    if location.paragraphIndex is not None:
+        parts.append(f"p{location.paragraphIndex}")
+    return "-".join(parts)
+
+
+def make_candidate(
+    label: str,
+    category: str,
+    confidence: Confidence,
+    target: AnswerTarget,
+    strategy: DetectionStrategy,
+) -> FieldCandidate:
+    normalized = normalize_text(split_label(label))
+    if category == "other" and strategy not in ("paragraph_after_colon", "checkbox_group"):
+        confidence = "low"
+    return FieldCandidate(
+        id=candidate_id(target.location, strategy),
+        labelText=visible_text(label),
+        normalizedLabel=normalized,
+        category=category,
+        answerTarget=target,
+        detectionStrategy=strategy,
+        confidence=confidence,
+        isSensitive=category in SENSITIVE_KEYS,
+    )
+
+
+def iter_table_candidates(document: Any) -> Iterable[FieldCandidate]:
+    for table_index, table in enumerate(document.tables):
+        rows = table.rows
+        for row_index, row in enumerate(rows):
+            cells = row.cells
+            for cell_index, cell in enumerate(cells):
+                label = visible_text(cell.text)
+                if not label:
+                    continue
+
+                category, confidence = map_label(label)
+
+                if any(mark in label for mark in ("☐", "□")):
+                    location = DocumentLocation("table", table_index, row_index, cell_index)
+                    target = AnswerTarget(location, "checkbox")
+                    yield make_candidate(label, category, confidence, target, "checkbox_group")
+                    continue
+
+                next_cell_index = cell_index + 1
+                if next_cell_index < len(cells) and is_empty(cells[next_cell_index].text):
+                    location = DocumentLocation("table", table_index, row_index, next_cell_index)
+                    target = AnswerTarget(location, "replace")
+                    yield make_candidate(label, category, confidence, target, "same_row_next_empty_cell")
+                    continue
+
+                next_row_index = row_index + 1
+                if next_row_index < len(rows):
+                    next_row_cells = rows[next_row_index].cells
+                    preferred_indexes = [cell_index] if cell_index < len(next_row_cells) else []
+                    preferred_indexes.extend(index for index in range(len(next_row_cells)) if index not in preferred_indexes)
+                    for target_cell_index in preferred_indexes:
+                        if is_empty(next_row_cells[target_cell_index].text):
+                            location = DocumentLocation("table", table_index, next_row_index, target_cell_index)
+                            target = AnswerTarget(location, "replace")
+                            yield make_candidate(label, category, confidence, target, "next_row_empty_cell")
+                            break
+
+
+def iter_paragraph_candidates(document: Any) -> Iterable[FieldCandidate]:
+    paragraphs = document.paragraphs
+    for paragraph_index, paragraph in enumerate(paragraphs):
+        label = visible_text(paragraph.text)
+        if not label:
+            continue
+
+        category, confidence = map_label(label)
+
+        if any(mark in label for mark in ("☐", "□")):
+            location = DocumentLocation("paragraph", paragraph_index, paragraphIndex=paragraph_index)
+            target = AnswerTarget(location, "checkbox")
+            yield make_candidate(label, category, confidence, target, "checkbox_group")
+            continue
+
+        if label.endswith(":"):
+            location = DocumentLocation("paragraph", paragraph_index, paragraphIndex=paragraph_index)
+            target = AnswerTarget(location, "append_after_colon")
+            yield make_candidate(label, category, confidence, target, "paragraph_after_colon")
+            continue
+
+        next_index = paragraph_index + 1
+        if next_index < len(paragraphs) and is_empty(paragraphs[next_index].text):
+            strategy: DetectionStrategy = "question_followed_by_blank_row" if label.endswith("?") else "next_empty_paragraph"
+            location = DocumentLocation("paragraph", next_index, paragraphIndex=next_index)
+            target = AnswerTarget(location, "replace")
+            yield make_candidate(label, category, confidence, target, strategy)
+
+
+def block_snapshot(document: Any) -> list[dict[str, Any]]:
+    blocks: list[dict[str, Any]] = []
+    for index, table in enumerate(document.tables):
+        blocks.append(
+            {
+                "type": "table",
+                "index": index,
+                "rows": [[visible_text(cell.text) for cell in row.cells] for row in table.rows],
+            }
+        )
+    for index, paragraph in enumerate(document.paragraphs):
+        text = visible_text(paragraph.text)
+        if text:
+            blocks.append({"type": "paragraph", "index": index, "text": text})
+    return blocks
+
+
+def dedupe_candidates(candidates: Iterable[FieldCandidate]) -> list[FieldCandidate]:
+    seen_targets: set[str] = set()
+    results: list[FieldCandidate] = []
+
+    for candidate in candidates:
+        target_key = json.dumps(asdict(candidate.answerTarget.location), sort_keys=True)
+        if target_key in seen_targets:
+            continue
+        seen_targets.add(target_key)
+        results.append(candidate)
+
+    return results
+
+
+def analyze(input_path: Path) -> dict[str, Any]:
+    document = Document(input_path)
+    candidates = dedupe_candidates([*iter_table_candidates(document), *iter_paragraph_candidates(document)])
+    return {
+        "blocks": block_snapshot(document),
+        "candidates": [asdict(candidate) for candidate in candidates],
+    }
+
+
+def set_paragraph_text(paragraph: Any, text: str) -> None:
+    paragraph.text = text
+
+
+def set_cell_text(cell: Any, text: str) -> None:
+    if cell.paragraphs:
+        set_paragraph_text(cell.paragraphs[0], text)
+        for extra in cell.paragraphs[1:]:
+            set_paragraph_text(extra, "")
+    else:
+        cell.text = text
+
+
+def fill_target(document: Any, target: dict[str, Any], answer: str) -> None:
+    location = target["location"]
+    mode = target["mode"]
+    block_type = location["blockType"]
+
+    if block_type == "table":
+        cell = document.tables[location["blockIndex"]].rows[location["rowIndex"]].cells[location["cellIndex"]]
+        if mode == "checkbox":
+            cell.text = cell.text.replace("☐", "☑", 1).replace("□", "☑", 1)
+        else:
+            set_cell_text(cell, answer)
+        return
+
+    paragraph = document.paragraphs[location["paragraphIndex"]]
+    if mode == "append_after_colon":
+        prefix = paragraph.text.rstrip()
+        separator = " " if prefix.endswith(":") else ": "
+        set_paragraph_text(paragraph, f"{prefix}{separator}{answer}".strip())
+    elif mode == "checkbox":
+        set_paragraph_text(paragraph, paragraph.text.replace("☐", "☑", 1).replace("□", "☑", 1))
+    else:
+        set_paragraph_text(paragraph, answer)
+
+
+def fill(input_path: Path, output_path: Path, mappings_path: Path) -> dict[str, Any]:
+    document = Document(input_path)
+    mappings = json.loads(mappings_path.read_text(encoding="utf-8"))
+    filled = 0
+
+    for mapping in mappings:
+        if not mapping.get("approved") or mapping.get("skipped"):
+            continue
+        answer = str(mapping.get("answer", "")).strip()
+        if not answer:
+            continue
+        fill_target(document, mapping["answerTarget"], answer)
+        filled += 1
+
+    document.save(output_path)
+    return {"filledCount": filled}
+
+
+def main() -> int:
+    if len(sys.argv) < 3:
+        print("Usage: smart_fields.py analyze input.docx | fill input.docx output.docx mappings.json", file=sys.stderr)
+        return 1
+
+    command = sys.argv[1]
+    if command == "analyze":
+        payload = analyze(Path(sys.argv[2]))
+    elif command == "fill" and len(sys.argv) >= 5:
+        payload = fill(Path(sys.argv[2]), Path(sys.argv[3]), Path(sys.argv[4]))
+    else:
+        print("Invalid command.", file=sys.stderr)
+        return 1
+
+    print(json.dumps(payload, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

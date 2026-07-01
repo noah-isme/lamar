@@ -1025,6 +1025,215 @@ Example:
 }
 ```
 
+## Smart Field Detection Mode
+
+The application must support filling `.docx` forms without requiring placeholders.
+
+Placeholder-based templates are useful only when the user controls the document. However, real company application forms often already contain fixed labels, tables, blank cells, checkbox groups, and question rows. The app must therefore implement a label-based smart detection mode.
+
+### Goal
+
+Detect answer areas from existing document labels and questions.
+
+Examples:
+
+- `NAMA LENGKAP` should map to `profile.fullName`.
+- `TEMPAT LAHIR` should map to `profile.birthPlace`.
+- `TANGGAL LAHIR` should map to `profile.birthDate`.
+- `No. KTP` should map to `profile.idNumber`.
+- `BILA DITERIMA, KAPAN ANDA DAPAT MULAI BEKERJA?` should map to the `availability` answer category.
+
+The user should not be forced to manually edit every template and insert placeholders.
+
+### Detection Pipeline
+
+```txt
+Upload DOCX
+↓
+Extract document structure
+↓
+Detect tables, rows, cells, paragraphs, checkboxes
+↓
+Find label/question candidates
+↓
+Find nearby empty answer targets
+↓
+Map label/question to profile field or answer category
+↓
+Generate suggested values
+↓
+Show preview and confidence
+↓
+Require user approval
+↓
+Fill document
+↓
+Export DOCX/PDF
+Document Structure Extraction
+
+The app must extract structured blocks, not plain text only.
+
+Suggested model:
+
+type DocumentBlock =
+  | TableBlock
+  | ParagraphBlock;
+
+type TableBlock = {
+  type: "table";
+  tableIndex: number;
+  rows: TableRow[];
+};
+
+type TableRow = {
+  rowIndex: number;
+  cells: TableCell[];
+};
+
+type TableCell = {
+  cellIndex: number;
+  text: string;
+  isEmpty: boolean;
+  location: DocumentLocation;
+};
+
+type ParagraphBlock = {
+  type: "paragraph";
+  paragraphIndex: number;
+  text: string;
+  isEmpty: boolean;
+  location: DocumentLocation;
+};
+
+type DocumentLocation = {
+  blockType: "table" | "paragraph";
+  tableIndex?: number;
+  rowIndex?: number;
+  cellIndex?: number;
+  paragraphIndex?: number;
+};
+Field Candidate Detection
+
+Create field candidates from labels and nearby blanks.
+
+type FieldCandidate = {
+  id: string;
+  labelText: string;
+  normalizedLabel: string;
+  category: QuestionCategory | ProfileFieldKey;
+  answerTarget: DocumentLocation;
+  detectionStrategy:
+    | "same_row_next_empty_cell"
+    | "next_row_empty_cell"
+    | "paragraph_after_colon"
+    | "next_empty_paragraph"
+    | "checkbox_group"
+    | "question_followed_by_blank_row";
+  confidence: "high" | "medium" | "low";
+  isSensitive: boolean;
+};
+Detection Strategies
+
+Implement these strategies in order:
+
+Same-row next empty cell
+Cell A: NAMA LENGKAP
+Cell B: empty
+=> fill Cell B
+Next-row empty cell
+Row 1: Question text
+Row 2: empty
+=> fill Row 2
+Paragraph after colon
+Nama Lengkap:
+=> append answer after colon
+Next empty paragraph
+Question paragraph
+Empty paragraph
+=> fill empty paragraph
+Checkbox group
+□ LAKI-LAKI
+□ PEREMPUAN
+=> replace selected option with ☑
+Multi-label row
+TEMPAT | empty | TANGGAL | empty
+=> fill each empty cell based on nearest label
+Field Mapping
+
+Use alias-based matching first.
+
+const FIELD_ALIASES = {
+  fullName: ["nama lengkap", "nama pelamar", "full name"],
+  birthPlace: ["tempat lahir", "place of birth"],
+  birthDate: ["tanggal lahir", "tgl lahir", "date of birth"],
+  idNumber: ["no ktp", "nomor ktp", "nik", "identity number"],
+  addressKtp: ["alamat ktp"],
+  addressDomicile: ["alamat domisili"],
+  phone: ["no hp", "nomor hp", "phone", "mobile number"],
+  email: ["email", "alamat email"],
+  availability: [
+    "kapan anda dapat mulai bekerja",
+    "when can you start working"
+  ],
+  relocation: [
+    "bersediakah anda bertugas keluar kota",
+    "bersedia ditempatkan",
+    "relocation"
+  ],
+  legalHistory: [
+    "berurusan dengan polisi",
+    "legal matter",
+    "criminal record"
+  ],
+  healthHistory: [
+    "sakit keras",
+    "perawatan intensif",
+    "serious illness"
+  ]
+};
+
+If alias matching fails, use semantic matching through the AI provider, but require preview before filling.
+
+Smart Fill Rules
+Do not require placeholders for smart detection mode.
+Never fill low-confidence fields automatically.
+Always show detected fields before writing to the document.
+Sensitive fields must require explicit confirmation.
+If no answer target is found, mark the field as unmapped.
+If multiple possible targets exist, show alternatives to the user.
+Preserve the original document layout as much as possible.
+Prefer filling empty cells or empty paragraphs instead of rewriting labels.
+Preview Requirement
+
+Before generating the final document, show a mapping table:
+
+Detected Label | Mapped Field | Suggested Answer | Target Location | Confidence | Status
+
+The user must be able to:
+
+approve,
+edit answer,
+change mapping,
+skip field,
+save answer to answer bank.
+Fallback Behavior
+
+If smart detection fails, offer these fallback options:
+
+manual mapping,
+placeholder mode,
+copy answer only,
+export detected questions without filling the document.
+Implementation Recommendation
+
+For .docx structure manipulation, prefer using a document-processing service with python-docx because it can inspect and modify tables, rows, cells, and paragraphs more directly than plain text extraction.
+
+The Next.js app can call an internal API route or local Python worker for document analysis and filling.
+
+Keep this logic separated:
+
+document extraction ≠ field mapping ≠ answer generation ≠ document writing
+
 ### DOCX Generation
 
 Use `docxtemplater` and preserve the original layout.

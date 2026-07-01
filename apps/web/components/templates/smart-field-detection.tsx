@@ -1,0 +1,460 @@
+"use client";
+
+import { Check, Download, FileSearch, Save, SkipForward, Upload } from "lucide-react";
+import { useMemo, useState } from "react";
+import { ConfidenceBadge } from "@/components/status-badge";
+
+type ConfidenceLevel = "high" | "medium" | "low";
+type SmartFieldSuggestionStatus = "ready" | "requires_confirmation" | "needs_user_input" | "skipped";
+
+type DocumentLocation = {
+  blockType: "table" | "paragraph";
+  blockIndex: number;
+  rowIndex?: number | null;
+  cellIndex?: number | null;
+  paragraphIndex?: number | null;
+};
+
+type SmartAnswerTarget = {
+  location: DocumentLocation;
+  mode: "replace" | "append_after_colon" | "checkbox";
+};
+
+type SmartFieldSuggestion = {
+  id: string;
+  labelText: string;
+  category: string;
+  answerTarget: SmartAnswerTarget;
+  detectionStrategy: string;
+  confidence: ConfidenceLevel;
+  isSensitive: boolean;
+  suggestedAnswer: string;
+  status: SmartFieldSuggestionStatus;
+  evidence: Array<{
+    sourceType: "profile" | "cv" | "answer_bank" | "job_description" | "manual";
+    summary: string;
+  }>;
+};
+
+type EditableField = SmartFieldSuggestion & {
+  answer: string;
+  approved: boolean;
+  skipped: boolean;
+  savedToBank: boolean;
+};
+
+const mappingOptions = [
+  ["fullName", "Full name"],
+  ["birthPlace", "Birth place"],
+  ["birthDate", "Birth date"],
+  ["idNumber", "ID number"],
+  ["addressKtp", "KTP address"],
+  ["addressDomicile", "Domicile address"],
+  ["address", "Address"],
+  ["phone", "Phone"],
+  ["email", "Email"],
+  ["education", "Education"],
+  ["work_experience", "Work experience"],
+  ["project_experience", "Project experience"],
+  ["technical_skill", "Technical skill"],
+  ["availability", "Availability"],
+  ["salary_expectation", "Salary expectation"],
+  ["relocation", "Relocation"],
+  ["current_employment", "Current employment"],
+  ["contract_status", "Contract status"],
+  ["part_time_work", "Part-time work"],
+  ["legal_history", "Legal history"],
+  ["health_history", "Health history"],
+  ["company_history", "Company history"],
+  ["motivation", "Motivation"],
+  ["strength_weakness", "Strength/weakness"],
+  ["reference_contact", "Reference contact"],
+  ["other", "Other"]
+];
+
+function statusLabel(field: EditableField) {
+  if (field.skipped) {
+    return "Skipped";
+  }
+
+  if (field.approved) {
+    return "Approved";
+  }
+
+  if (field.status === "requires_confirmation") {
+    return "Needs confirmation";
+  }
+
+  if (field.status === "needs_user_input") {
+    return "Needs user input";
+  }
+
+  return "Ready";
+}
+
+function statusClassName(field: EditableField) {
+  if (field.skipped) {
+    return "border-slate-200 bg-slate-50 text-slate-600";
+  }
+
+  if (field.approved) {
+    return "border-emerald-200 bg-emerald-50 text-emerald-700";
+  }
+
+  if (field.status === "requires_confirmation") {
+    return "border-amber-200 bg-amber-50 text-amber-700";
+  }
+
+  if (field.status === "needs_user_input") {
+    return "border-rose-200 bg-rose-50 text-rose-700";
+  }
+
+  return "border-sky-200 bg-sky-50 text-sky-700";
+}
+
+function formatLocation(target: SmartAnswerTarget) {
+  const { location } = target;
+  if (location.blockType === "table") {
+    return `Table ${location.blockIndex + 1}, row ${(location.rowIndex ?? 0) + 1}, cell ${(location.cellIndex ?? 0) + 1}`;
+  }
+
+  return `Paragraph ${(location.paragraphIndex ?? location.blockIndex) + 1}`;
+}
+
+function buildMappings(fields: EditableField[]) {
+  return fields
+    .filter((field) => field.approved && !field.skipped && field.answer.trim())
+    .map((field) => ({
+      id: field.id,
+      answer: field.answer,
+      approved: field.approved,
+      skipped: field.skipped,
+      answerTarget: field.answerTarget
+    }));
+}
+
+function answerBankCategory(category: string) {
+  if (
+    [
+      "fullName",
+      "birthPlace",
+      "birthDate",
+      "idNumber",
+      "addressKtp",
+      "addressDomicile",
+      "address",
+      "phone",
+      "email"
+    ].includes(category)
+  ) {
+    return "personal_data";
+  }
+
+  return category;
+}
+
+export function SmartFieldDetection() {
+  const [file, setFile] = useState<File | null>(null);
+  const [fields, setFields] = useState<EditableField[]>([]);
+  const [contextCount, setContextCount] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+  const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [isFilling, setIsFilling] = useState(false);
+
+  const approvedCount = useMemo(() => buildMappings(fields).length, [fields]);
+
+  function updateField(id: string, updater: (field: EditableField) => EditableField) {
+    setFields((current) => current.map((field) => (field.id === id ? updater(field) : field)));
+  }
+
+  async function analyze() {
+    if (!file) {
+      setError("Choose a .docx file first.");
+      return;
+    }
+
+    setError(null);
+    setIsAnalyzing(true);
+
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      const response = await fetch("/api/templates/smart-detect", {
+        method: "POST",
+        body: formData
+      });
+      const payload = (await response.json()) as { candidates?: SmartFieldSuggestion[]; contextCount?: number; error?: string };
+
+      if (!response.ok) {
+        throw new Error(payload.error ?? "Failed to analyze DOCX fields.");
+      }
+
+      setContextCount(payload.contextCount ?? 0);
+      setFields(
+        (payload.candidates ?? []).map((candidate) => ({
+          ...candidate,
+          answer: candidate.suggestedAnswer,
+          approved: false,
+          skipped: false,
+          savedToBank: false
+        }))
+      );
+    } catch (analyzeError) {
+      setError(analyzeError instanceof Error ? analyzeError.message : "Failed to analyze DOCX fields.");
+    } finally {
+      setIsAnalyzing(false);
+    }
+  }
+
+  async function fillDocument() {
+    if (!file) {
+      setError("Choose the original .docx file first.");
+      return;
+    }
+
+    const mappings = buildMappings(fields);
+    if (mappings.length === 0) {
+      setError("Approve at least one field with an answer before filling.");
+      return;
+    }
+
+    setError(null);
+    setIsFilling(true);
+
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      formData.append("mappings", JSON.stringify(mappings));
+
+      const response = await fetch("/api/templates/smart-fill", {
+        method: "POST",
+        body: formData
+      });
+
+      if (!response.ok) {
+        const payload = (await response.json()) as { error?: string };
+        throw new Error(payload.error ?? "Failed to fill DOCX fields.");
+      }
+
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = file.name.replace(/\.docx$/i, "-filled.docx");
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (fillError) {
+      setError(fillError instanceof Error ? fillError.message : "Failed to fill DOCX fields.");
+    } finally {
+      setIsFilling(false);
+    }
+  }
+
+  async function saveToBank(field: EditableField) {
+    if (!field.answer.trim()) {
+      setError("Write an answer before saving to answer bank.");
+      return;
+    }
+
+    setError(null);
+
+    try {
+      const response = await fetch("/api/answer-bank", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          question: field.labelText,
+          answer: field.answer,
+          category: answerBankCategory(field.category),
+          isSensitive: field.isSensitive
+        })
+      });
+
+      if (!response.ok) {
+        const payload = (await response.json()) as { error?: string };
+        throw new Error(payload.error ?? "Failed to save answer to bank.");
+      }
+
+      updateField(field.id, (current) => ({ ...current, savedToBank: true }));
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : "Failed to save answer to bank.");
+    }
+  }
+
+  return (
+    <section className="space-y-4 rounded-lg border border-slate-200 bg-white p-4">
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+        <div>
+          <h2 className="text-sm font-semibold text-slate-950">Smart Field Detection Mode</h2>
+          <p className="mt-1 max-w-3xl text-sm text-slate-600">
+            Analyze DOCX tables and paragraphs, preview detected fields, then fill only approved answers.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <label className="inline-flex cursor-pointer items-center gap-2 rounded-md border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
+            <Upload className="h-4 w-4" aria-hidden="true" />
+            <span>{file ? "Change file" : "Choose DOCX"}</span>
+            <input
+              type="file"
+              accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+              className="sr-only"
+              onChange={(event) => {
+                setFile(event.target.files?.[0] ?? null);
+                setFields([]);
+                setError(null);
+              }}
+            />
+          </label>
+          <button
+            type="button"
+            onClick={analyze}
+            disabled={!file || isAnalyzing}
+            className="inline-flex items-center gap-2 rounded-md bg-slate-950 px-3 py-2 text-sm font-medium text-white disabled:cursor-not-allowed disabled:bg-slate-300"
+          >
+            <FileSearch className="h-4 w-4" aria-hidden="true" />
+            {isAnalyzing ? "Analyzing..." : "Analyze"}
+          </button>
+          <button
+            type="button"
+            onClick={fillDocument}
+            disabled={approvedCount === 0 || isFilling}
+            className="inline-flex items-center gap-2 rounded-md border border-emerald-700 bg-emerald-700 px-3 py-2 text-sm font-medium text-white disabled:cursor-not-allowed disabled:border-slate-300 disabled:bg-slate-300"
+          >
+            <Download className="h-4 w-4" aria-hidden="true" />
+            {isFilling ? "Filling..." : `Fill ${approvedCount || ""}`.trim()}
+          </button>
+        </div>
+      </div>
+
+      {file ? (
+        <p className="text-xs text-slate-500">
+          Selected: <span className="font-medium text-slate-700">{file.name}</span>
+          {contextCount > 0 ? ` · Context sources: ${contextCount}` : ""}
+        </p>
+      ) : null}
+
+      {error ? <p className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">{error}</p> : null}
+
+      {isAnalyzing ? (
+        <p className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600">
+          Reading DOCX structure and matching fields...
+        </p>
+      ) : null}
+
+      {!isAnalyzing && file && fields.length === 0 ? (
+        <p className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600">
+          No detected fields yet. Run analysis to preview fillable labels.
+        </p>
+      ) : null}
+
+      {fields.length > 0 ? (
+        <div className="overflow-x-auto rounded-md border border-slate-200">
+          <table className="min-w-[1100px] divide-y divide-slate-200 text-left text-sm">
+            <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+              <tr>
+                <th className="w-56 px-3 py-2 font-semibold">Detected label</th>
+                <th className="w-48 px-3 py-2 font-semibold">Mapped field</th>
+                <th className="w-80 px-3 py-2 font-semibold">Suggested answer</th>
+                <th className="w-44 px-3 py-2 font-semibold">Target location</th>
+                <th className="w-36 px-3 py-2 font-semibold">Confidence</th>
+                <th className="w-40 px-3 py-2 font-semibold">Status</th>
+                <th className="w-64 px-3 py-2 font-semibold">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200 bg-white">
+              {fields.map((field) => (
+                <tr key={field.id} className={field.skipped ? "bg-slate-50 text-slate-500" : undefined}>
+                  <td className="align-top px-3 py-3">
+                    <p className="font-medium text-slate-900">{field.labelText}</p>
+                    <p className="mt-1 text-xs text-slate-500">{field.detectionStrategy.replaceAll("_", " ")}</p>
+                    {field.isSensitive ? (
+                      <span className="mt-2 inline-flex rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700">
+                        Sensitive
+                      </span>
+                    ) : null}
+                  </td>
+                  <td className="align-top px-3 py-3">
+                    <select
+                      value={field.category}
+                      onChange={(event) => updateField(field.id, (current) => ({ ...current, category: event.target.value }))}
+                      className="w-full rounded-md border border-slate-300 bg-white px-2 py-2 text-sm text-slate-800"
+                    >
+                      {mappingOptions.map(([value, label]) => (
+                        <option key={value} value={value}>
+                          {label}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
+                  <td className="align-top px-3 py-3">
+                    <textarea
+                      value={field.answer}
+                      onChange={(event) => updateField(field.id, (current) => ({ ...current, answer: event.target.value }))}
+                      rows={4}
+                      className="min-h-24 w-full resize-y rounded-md border border-slate-300 px-2 py-2 text-sm text-slate-800"
+                      placeholder="No confirmed data found. Write the answer manually."
+                    />
+                    {field.evidence.length > 0 ? (
+                      <p className="mt-2 text-xs text-slate-500">
+                        Based on: {field.evidence.map((item) => `${item.sourceType} - ${item.summary}`).join("; ")}
+                      </p>
+                    ) : (
+                      <p className="mt-2 text-xs text-slate-500">No evidence found.</p>
+                    )}
+                  </td>
+                  <td className="align-top px-3 py-3 text-xs text-slate-600">{formatLocation(field.answerTarget)}</td>
+                  <td className="align-top px-3 py-3">
+                    <ConfidenceBadge confidence={field.confidence} />
+                  </td>
+                  <td className="align-top px-3 py-3">
+                    <span className={`inline-flex rounded-full border px-2 py-0.5 text-xs font-medium ${statusClassName(field)}`}>
+                      {statusLabel(field)}
+                    </span>
+                  </td>
+                  <td className="align-top px-3 py-3">
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateField(field.id, (current) => ({
+                            ...current,
+                            approved: !current.approved,
+                            skipped: false
+                          }))
+                        }
+                        disabled={!field.answer.trim()}
+                        className="inline-flex items-center gap-1 rounded-md border border-slate-300 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:text-slate-400"
+                      >
+                        <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                        {field.approved ? "Unapprove" : "Approve"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => updateField(field.id, (current) => ({ ...current, skipped: !current.skipped, approved: false }))}
+                        className="inline-flex items-center gap-1 rounded-md border border-slate-300 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                      >
+                        <SkipForward className="h-3.5 w-3.5" aria-hidden="true" />
+                        {field.skipped ? "Use" : "Skip"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => saveToBank(field)}
+                        disabled={!field.answer.trim() || field.savedToBank}
+                        className="inline-flex items-center gap-1 rounded-md border border-slate-300 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:text-slate-400"
+                      >
+                        <Save className="h-3.5 w-3.5" aria-hidden="true" />
+                        {field.savedToBank ? "Saved" : "Save to bank"}
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+    </section>
+  );
+}

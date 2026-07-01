@@ -77,3 +77,26 @@ export const approveGeneratedAnswerSchema = z.object({
     })
   )
 });
+
+const smartDocumentLocationSchema = z.object({
+  blockType: z.enum(["table", "paragraph"]),
+  blockIndex: z.number().int().nonnegative(),
+  rowIndex: z.number().int().nonnegative().nullable().optional(),
+  cellIndex: z.number().int().nonnegative().nullable().optional(),
+  paragraphIndex: z.number().int().nonnegative().nullable().optional()
+});
+
+const smartAnswerTargetSchema = z.object({
+  location: smartDocumentLocationSchema,
+  mode: z.enum(["replace", "append_after_colon", "checkbox"])
+});
+
+export const smartFillMappingsSchema = z.array(
+  z.object({
+    id: z.string().trim().min(1),
+    answer: z.string(),
+    approved: z.boolean(),
+    skipped: z.boolean().optional(),
+    answerTarget: smartAnswerTargetSchema
+  })
+);
