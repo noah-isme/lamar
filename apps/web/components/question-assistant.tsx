@@ -1,17 +1,18 @@
 "use client";
 
-import { type GeneratedAnswer, type GeneratedAnswerStatus } from "@lamar/core";
+import { type AnswerEvidence, type GeneratedAnswer, type GeneratedAnswerStatus } from "@lamar/core";
 import { Check, Copy, RefreshCcw, Save } from "lucide-react";
 import { useState } from "react";
 import { ConfidenceBadge, ReviewStatusBadge, SensitivityBadge } from "@/components/status-badge";
 
 type EditableAnswer = GeneratedAnswer & {
+  id: string;
   editedAnswer: string;
 };
 
 type GenerateResponse = {
   contextCount: number;
-  answers: GeneratedAnswer[];
+  answers: Array<GeneratedAnswer & { id: string }>;
 };
 
 const initialQuestions = [
@@ -25,6 +26,18 @@ function splitQuestions(value: string): string[] {
     .split(/\r?\n/)
     .map((question) => question.trim())
     .filter(Boolean);
+}
+
+function evidenceLabel(sourceType: AnswerEvidence["sourceType"]): string {
+  const labels: Record<AnswerEvidence["sourceType"], string> = {
+    profile: "Profile",
+    cv: "CV",
+    answer_bank: "Answer bank",
+    job_description: "Job description",
+    manual: "Manual"
+  };
+
+  return labels[sourceType];
 }
 
 export function QuestionAssistant() {
@@ -70,6 +83,49 @@ export function QuestionAssistant() {
     }
   }
 
+  async function regenerateAnswer(index: number, question: string) {
+    setError("");
+    setNotice("");
+
+    try {
+      const response = await fetch("/api/questions/generate", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          questions: [question]
+        })
+      });
+
+      if (!response.ok) {
+        throw new Error("Failed to regenerate draft answer.");
+      }
+
+      const data = (await response.json()) as GenerateResponse;
+      const regenerated = data.answers[0];
+
+      if (!regenerated) {
+        throw new Error("No regenerated answer returned.");
+      }
+
+      setContextCount(data.contextCount);
+      setAnswers((current) =>
+        current.map((answer, answerIndex) =>
+          answerIndex === index
+            ? {
+                ...regenerated,
+                editedAnswer: regenerated.answer
+              }
+            : answer
+        )
+      );
+      setNotice("Draft answer regenerated.");
+    } catch (regenerateError) {
+      setError(regenerateError instanceof Error ? regenerateError.message : "Failed to regenerate draft answer.");
+    }
+  }
+
   function updateAnswer(index: number, editedAnswer: string) {
     setAnswers((current) =>
       current.map((answer, answerIndex) => (answerIndex === index ? { ...answer, editedAnswer } : answer))
@@ -98,6 +154,7 @@ export function QuestionAssistant() {
         },
         body: JSON.stringify({
           question: answer.question,
+          id: answer.id,
           answer: answer.editedAnswer,
           category: answer.category,
           isSensitive: answer.sensitivity === "sensitive"
@@ -204,10 +261,23 @@ export function QuestionAssistant() {
             />
 
             <div className="mt-3 rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
-              Based on:{" "}
-              {answer.evidence.length > 0
-                ? answer.evidence.map((item) => item.summary).join("; ")
-                : "No confirmed data found."}
+              {answer.evidence.length > 0 ? (
+                <div className="space-y-2">
+                  <p className="font-medium text-slate-700">Evidence</p>
+                  <div className="space-y-1">
+                    {answer.evidence.map((item, evidenceIndex) => (
+                      <div key={`${item.sourceType}-${item.sourceId ?? evidenceIndex}`} className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex h-6 items-center rounded-md border border-slate-200 bg-white px-2 text-xs font-medium text-slate-700">
+                          {evidenceLabel(item.sourceType)}
+                        </span>
+                        <span>{item.summary}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                "No confirmed data found."
+              )}
             </div>
 
             <div className="mt-4 flex flex-wrap gap-2">
@@ -226,6 +296,14 @@ export function QuestionAssistant() {
               >
                 <Copy className="h-4 w-4" aria-hidden="true" />
                 Copy
+              </button>
+              <button
+                type="button"
+                onClick={() => regenerateAnswer(index, answer.question)}
+                className="inline-flex h-9 items-center gap-2 rounded-md border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              >
+                <RefreshCcw className="h-4 w-4" aria-hidden="true" />
+                Regenerate
               </button>
               <button
                 type="button"

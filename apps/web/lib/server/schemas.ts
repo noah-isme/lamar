@@ -63,6 +63,7 @@ export const generateQuestionsSchema = z.object({
 });
 
 export const approveGeneratedAnswerSchema = z.object({
+  id: z.string().optional(),
   question: z.string().trim().min(1),
   answer: z.string(),
   category: z.string().trim().min(1),
