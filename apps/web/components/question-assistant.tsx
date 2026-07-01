@@ -33,10 +33,12 @@ export function QuestionAssistant() {
   const [contextCount, setContextCount] = useState(0);
   const [isGenerating, setIsGenerating] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
 
   async function generateAnswers() {
     setIsGenerating(true);
     setError("");
+    setNotice("");
 
     try {
       const response = await fetch("/api/questions/generate", {
@@ -86,6 +88,7 @@ export function QuestionAssistant() {
 
   async function saveToAnswerBank(answer: EditableAnswer) {
     setError("");
+    setNotice("");
 
     try {
       const response = await fetch("/api/answer-bank", {
@@ -104,8 +107,41 @@ export function QuestionAssistant() {
       if (!response.ok) {
         throw new Error("Failed to save answer to answer bank.");
       }
+
+      setNotice("Saved to answer bank.");
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : "Failed to save answer to answer bank.");
+    }
+  }
+
+  async function approveAnswer(index: number, answer: EditableAnswer) {
+    setError("");
+    setNotice("");
+
+    try {
+      const response = await fetch("/api/generated-answers/approve", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          question: answer.question,
+          answer: answer.editedAnswer,
+          category: answer.category,
+          confidence: answer.confidence,
+          sensitivity: answer.sensitivity,
+          evidence: answer.evidence
+        })
+      });
+
+      if (!response.ok) {
+        throw new Error("Failed to approve generated answer.");
+      }
+
+      updateStatus(index, "approved");
+      setNotice("Approved answer saved.");
+    } catch (approveError) {
+      setError(approveError instanceof Error ? approveError.message : "Failed to approve generated answer.");
     }
   }
 
@@ -128,6 +164,7 @@ export function QuestionAssistant() {
       </div>
 
       {error ? <p className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800">{error}</p> : null}
+      {notice ? <p className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{notice}</p> : null}
 
       <section className="rounded-lg border border-slate-200 bg-white p-4">
         <label className="block">
@@ -176,7 +213,7 @@ export function QuestionAssistant() {
             <div className="mt-4 flex flex-wrap gap-2">
               <button
                 type="button"
-                onClick={() => updateStatus(index, "approved")}
+                onClick={() => approveAnswer(index, answer)}
                 className="inline-flex h-9 items-center gap-2 rounded-md border border-emerald-200 bg-emerald-50 px-3 text-sm font-medium text-emerald-800 hover:bg-emerald-100"
               >
                 <Check className="h-4 w-4" aria-hidden="true" />
@@ -193,6 +230,7 @@ export function QuestionAssistant() {
               <button
                 type="button"
                 onClick={() => saveToAnswerBank(answer)}
+                disabled={answer.status !== "approved"}
                 className="inline-flex h-9 items-center gap-2 rounded-md border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 hover:bg-slate-50"
               >
                 <Save className="h-4 w-4" aria-hidden="true" />

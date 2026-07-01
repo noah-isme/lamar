@@ -72,4 +72,30 @@ describe("generateDraftAnswer", () => {
     expect(answer.status).toBe("requires_user_review");
     expect(answer.confidence).toBe("high");
   });
+
+  it("prioritizes category matches over incidental text overlap", () => {
+    const context: KnowledgeItem[] = [
+      {
+        sourceType: "profile",
+        category: "work_experience",
+        summary: "Confirmed work experience from profile.",
+        content: "Developer\nBuilt work tools."
+      },
+      {
+        sourceType: "profile",
+        category: "relocation",
+        summary: "Confirmed relocation preference from profile.",
+        content: "Open to relocation with agreed conditions."
+      }
+    ];
+
+    const answer = generateDraftAnswer({
+      question: "Are you willing to work outside the city?",
+      context
+    });
+
+    expect(answer.category).toBe("relocation");
+    expect(answer.answer).toBe("Open to relocation with agreed conditions.");
+    expect(answer.evidence[0]?.summary).toBe("Confirmed relocation preference from profile.");
+  });
 });

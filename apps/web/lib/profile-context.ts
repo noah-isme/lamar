@@ -6,8 +6,30 @@ export type LocalProfileDraft = {
   email: string;
   phone: string;
   address: string;
-  skills: string;
-  projects: string;
+  education: Array<{
+    institution: string;
+    degree: string;
+    major: string;
+    startYear: string;
+    endYear: string;
+  }>;
+  experiences: Array<{
+    company: string;
+    role: string;
+    description: string;
+    startDate: string;
+    endDate: string;
+  }>;
+  projects: Array<{
+    name: string;
+    description: string;
+    techStack: string;
+    role: string;
+  }>;
+  skills: Array<{
+    name: string;
+    category: string;
+  }>;
   availability: string;
   expectedSalary: string;
   relocationPreference: string;
@@ -22,8 +44,10 @@ export const emptyProfileDraft: LocalProfileDraft = {
   email: "",
   phone: "",
   address: "",
-  skills: "",
-  projects: "",
+  education: [],
+  experiences: [],
+  projects: [],
+  skills: [],
   availability: "",
   expectedSalary: "",
   relocationPreference: "",
@@ -57,21 +81,53 @@ export function profileToKnowledgeItems(profile: LocalProfileDraft): KnowledgeIt
     });
   }
 
-  if (hasValue(profile.skills)) {
+  if (profile.education.length > 0) {
+    items.push({
+      sourceType: "profile",
+      category: "education",
+      summary: "Confirmed education from profile draft.",
+      content: profile.education
+        .map((education) =>
+          [education.institution, education.degree, education.major, education.startYear, education.endYear]
+            .filter(hasValue)
+            .join(" - ")
+        )
+        .join("\n")
+    });
+  }
+
+  if (profile.experiences.length > 0) {
+    items.push({
+      sourceType: "profile",
+      category: "work_experience",
+      summary: "Confirmed work experience from profile draft.",
+      content: profile.experiences
+        .map((experience) =>
+          [experience.company, experience.role, experience.description, experience.startDate, experience.endDate]
+            .filter(hasValue)
+            .join("\n")
+        )
+        .join("\n\n")
+    });
+  }
+
+  if (profile.skills.length > 0) {
     items.push({
       sourceType: "profile",
       category: "technical_skill",
       summary: "Confirmed skills from profile draft.",
-      content: profile.skills
+      content: profile.skills.map((skill) => [skill.name, skill.category].filter(hasValue).join(" - ")).join("\n")
     });
   }
 
-  if (hasValue(profile.projects)) {
+  if (profile.projects.length > 0) {
     items.push({
       sourceType: "profile",
       category: "project_experience",
       summary: "Confirmed project experience from profile draft.",
       content: profile.projects
+        .map((project) => [project.name, project.description, project.techStack, project.role].filter(hasValue).join("\n"))
+        .join("\n\n")
     });
   }
 

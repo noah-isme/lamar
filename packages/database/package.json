@@ -10,6 +10,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@lamar/core": "workspace:*",
     "@prisma/client": "^6.19.3"
   },
   "devDependencies": {

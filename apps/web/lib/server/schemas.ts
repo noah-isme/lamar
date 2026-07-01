@@ -1,13 +1,48 @@
 import { z } from "zod";
 
+const optionalYearSchema = z
+  .string()
+  .trim()
+  .refine((value) => value === "" || /^\d{4}$/.test(value), "Use a four-digit year.");
+
 export const profileDraftSchema = z.object({
   fullName: z.string(),
   headline: z.string(),
-  email: z.string(),
+  email: z.string().trim().refine((value) => value === "" || z.string().email().safeParse(value).success, "Use a valid email."),
   phone: z.string(),
   address: z.string(),
-  skills: z.string(),
-  projects: z.string(),
+  education: z.array(
+    z.object({
+      institution: z.string().trim().min(1, "Institution is required."),
+      degree: z.string(),
+      major: z.string(),
+      startYear: optionalYearSchema,
+      endYear: optionalYearSchema
+    })
+  ),
+  experiences: z.array(
+    z.object({
+      company: z.string().trim().min(1, "Company is required."),
+      role: z.string().trim().min(1, "Role is required."),
+      description: z.string(),
+      startDate: z.string(),
+      endDate: z.string()
+    })
+  ),
+  projects: z.array(
+    z.object({
+      name: z.string().trim().min(1, "Project name is required."),
+      description: z.string(),
+      techStack: z.string(),
+      role: z.string()
+    })
+  ),
+  skills: z.array(
+    z.object({
+      name: z.string().trim().min(1, "Skill name is required."),
+      category: z.string()
+    })
+  ),
   availability: z.string(),
   expectedSalary: z.string(),
   relocationPreference: z.string(),
@@ -25,4 +60,19 @@ export const answerBankInputSchema = z.object({
 
 export const generateQuestionsSchema = z.object({
   questions: z.array(z.string().trim().min(1)).min(1)
+});
+
+export const approveGeneratedAnswerSchema = z.object({
+  question: z.string().trim().min(1),
+  answer: z.string(),
+  category: z.string().trim().min(1),
+  confidence: z.enum(["high", "medium", "low"]),
+  sensitivity: z.enum(["normal", "sensitive"]),
+  evidence: z.array(
+    z.object({
+      sourceType: z.enum(["profile", "cv", "answer_bank", "job_description", "manual"]),
+      sourceId: z.string().optional(),
+      summary: z.string()
+    })
+  )
 });

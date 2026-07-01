@@ -5,6 +5,8 @@ export const DEFAULT_PROFILE_ID = "local-profile";
 
 export type ProfileRecord = Prisma.ProfileGetPayload<{
   include: {
+    education: true;
+    experiences: true;
     skills: true;
     projects: true;
     preferences: true;
@@ -21,6 +23,8 @@ export async function ensureDefaultProfile(): Promise<ProfileRecord> {
     },
     update: {},
     include: {
+      education: true,
+      experiences: true,
       skills: true,
       projects: true,
       preferences: true
@@ -38,8 +42,30 @@ export type UpsertProfileInput = {
   email: string;
   phone: string;
   address: string;
-  skills: string;
-  projects: string;
+  education: Array<{
+    institution: string;
+    degree: string;
+    major: string;
+    startYear: string;
+    endYear: string;
+  }>;
+  experiences: Array<{
+    company: string;
+    role: string;
+    description: string;
+    startDate: string;
+    endDate: string;
+  }>;
+  projects: Array<{
+    name: string;
+    description: string;
+    techStack: string;
+    role: string;
+  }>;
+  skills: Array<{
+    name: string;
+    category: string;
+  }>;
   availability: string;
   expectedSalary: string;
   relocationPreference: string;
@@ -47,6 +73,26 @@ export type UpsertProfileInput = {
   contractStatus: string;
   partTimeStatus: string;
 };
+
+function parseYear(value: string): number | null {
+  const trimmed = value.trim();
+
+  if (!trimmed) {
+    return null;
+  }
+
+  return Number.parseInt(trimmed, 10);
+}
+
+function parseDate(value: string): Date | null {
+  const trimmed = value.trim();
+
+  if (!trimmed) {
+    return null;
+  }
+
+  return new Date(`${trimmed}T00:00:00.000Z`);
+}
 
 export async function upsertDefaultProfile(input: UpsertProfileInput): Promise<ProfileRecord> {
   await ensureDefaultProfile();
@@ -91,13 +137,51 @@ export async function upsertDefaultProfile(input: UpsertProfileInput): Promise<P
       }
     });
 
-    if (input.skills.trim()) {
-      await tx.skill.create({
-        data: {
+    if (input.skills.length > 0) {
+      await tx.skill.createMany({
+        data: input.skills.map((skill) => ({
           profileId: DEFAULT_PROFILE_ID,
-          name: input.skills.trim(),
-          category: "summary"
-        }
+          name: skill.name.trim(),
+          category: skill.category.trim() || null
+        }))
+      });
+    }
+
+    await tx.education.deleteMany({
+      where: {
+        profileId: DEFAULT_PROFILE_ID
+      }
+    });
+
+    if (input.education.length > 0) {
+      await tx.education.createMany({
+        data: input.education.map((education) => ({
+          profileId: DEFAULT_PROFILE_ID,
+          institution: education.institution.trim(),
+          degree: education.degree.trim() || null,
+          major: education.major.trim() || null,
+          startYear: parseYear(education.startYear),
+          endYear: parseYear(education.endYear)
+        }))
+      });
+    }
+
+    await tx.experience.deleteMany({
+      where: {
+        profileId: DEFAULT_PROFILE_ID
+      }
+    });
+
+    if (input.experiences.length > 0) {
+      await tx.experience.createMany({
+        data: input.experiences.map((experience) => ({
+          profileId: DEFAULT_PROFILE_ID,
+          company: experience.company.trim(),
+          role: experience.role.trim(),
+          description: experience.description.trim() || null,
+          startDate: parseDate(experience.startDate),
+          endDate: parseDate(experience.endDate)
+        }))
       });
     }
 
@@ -107,13 +191,15 @@ export async function upsertDefaultProfile(input: UpsertProfileInput): Promise<P
       }
     });
 
-    if (input.projects.trim()) {
-      await tx.project.create({
-        data: {
+    if (input.projects.length > 0) {
+      await tx.project.createMany({
+        data: input.projects.map((project) => ({
           profileId: DEFAULT_PROFILE_ID,
-          name: "Project summary",
-          description: input.projects.trim()
-        }
+          name: project.name.trim(),
+          description: project.description.trim() || null,
+          techStack: project.techStack.trim() || null,
+          role: project.role.trim() || null
+        }))
       });
     }
 
@@ -122,6 +208,8 @@ export async function upsertDefaultProfile(input: UpsertProfileInput): Promise<P
         id: DEFAULT_PROFILE_ID
       },
       include: {
+        education: true,
+        experiences: true,
         skills: true,
         projects: true,
         preferences: true

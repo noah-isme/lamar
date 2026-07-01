@@ -47,9 +47,13 @@ export function retrieveRelevantContext(
   category: QuestionCategory,
   context: KnowledgeItem[] = []
 ): KnowledgeItem[] {
-  return context
-    .filter((item) => item.category === category || hasTextOverlap(question, item))
-    .sort((left, right) => confidenceRank(estimateConfidence(right)) - confidenceRank(estimateConfidence(left)));
+  const categoryMatches = context.filter((item) => item.category === category);
+  const candidates =
+    categoryMatches.length > 0 ? categoryMatches : context.filter((item) => hasTextOverlap(question, item));
+
+  return candidates.sort(
+    (left, right) => confidenceRank(estimateConfidence(right)) - confidenceRank(estimateConfidence(left))
+  );
 }
 
 function toEvidence(item: KnowledgeItem): AnswerEvidence {

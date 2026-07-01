@@ -2,7 +2,7 @@
 
 import { classifyQuestion, isSensitiveCategory, type QuestionCategory } from "@lamar/core";
 import { Check, Pencil, Plus, Search, Trash2, X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 type AnswerBankItem = {
   id: string;
@@ -58,16 +58,33 @@ export function AnswerBankManager() {
   const [items, setItems] = useState<AnswerBankItem[]>([]);
   const [form, setForm] = useState<AnswerBankForm>(emptyForm);
   const [query, setQuery] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState<"all" | QuestionCategory>("all");
+  const [sensitiveOnly, setSensitiveOnly] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
 
-  async function loadItems() {
+  const loadItems = useCallback(async () => {
     setIsLoading(true);
     setError("");
 
     try {
-      const response = await fetch("/api/answer-bank");
+      const params = new URLSearchParams();
+
+      if (query.trim()) {
+        params.set("q", query.trim());
+      }
+
+      if (categoryFilter !== "all") {
+        params.set("category", categoryFilter);
+      }
+
+      if (sensitiveOnly) {
+        params.set("sensitiveOnly", "true");
+      }
+
+      const response = await fetch(`/api/answer-bank${params.toString() ? `?${params.toString()}` : ""}`);
 
       if (!response.ok) {
         throw new Error("Failed to load answer bank.");
@@ -79,23 +96,36 @@ export function AnswerBankManager() {
     } finally {
       setIsLoading(false);
     }
-  }
+  }, [categoryFilter, query, sensitiveOnly]);
 
   useEffect(() => {
     void loadItems();
-  }, []);
+  }, [loadItems]);
 
   const filteredItems = useMemo(() => {
     const normalized = query.trim().toLowerCase();
+    const tokens = normalized.split(/\s+/).filter(Boolean);
 
-    if (!normalized) {
-      return items;
-    }
+    return items.filter((item) => {
+      if (categoryFilter !== "all" && item.category !== categoryFilter) {
+        return false;
+      }
 
-    return items.filter((item) =>
-      [item.question, item.answer, item.category].some((value) => value.toLowerCase().includes(normalized))
-    );
-  }, [items, query]);
+      if (sensitiveOnly && !item.isSensitive) {
+        return false;
+      }
+
+      if (tokens.length === 0) {
+        return true;
+      }
+
+      const haystack = [item.question, item.answer, item.category, item.isSensitive ? "sensitive" : "normal"]
+        .join(" ")
+        .toLowerCase();
+
+      return tokens.every((token) => haystack.includes(token));
+    });
+  }, [categoryFilter, items, query, sensitiveOnly]);
 
   function updateQuestion(question: string) {
     const category = classifyQuestion(question);
@@ -129,11 +159,13 @@ export function AnswerBankManager() {
   function resetForm() {
     setForm(emptyForm);
     setError("");
+    setNotice("");
   }
 
   async function saveItem() {
     setIsSaving(true);
     setError("");
+    setNotice("");
 
     try {
       const response = await fetch(form.id ? `/api/answer-bank/${form.id}` : "/api/answer-bank", {
@@ -150,6 +182,7 @@ export function AnswerBankManager() {
 
       await loadItems();
       resetForm();
+      setNotice("Answer bank item saved.");
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : "Failed to save answer bank item.");
     } finally {
@@ -159,6 +192,7 @@ export function AnswerBankManager() {
 
   async function deleteItem(id: string) {
     setError("");
+    setNotice("");
 
     try {
       const response = await fetch(`/api/answer-bank/${id}`, {
@@ -174,6 +208,8 @@ export function AnswerBankManager() {
       if (form.id === id) {
         resetForm();
       }
+
+      setNotice("Answer bank item deleted.");
     } catch (deleteError) {
       setError(deleteError instanceof Error ? deleteError.message : "Failed to delete answer bank item.");
     }
@@ -197,6 +233,7 @@ export function AnswerBankManager() {
       </div>
 
       {error ? <p className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800">{error}</p> : null}
+      {notice ? <p className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{notice}</p> : null}
 
       <section className="rounded-lg border border-slate-200 bg-white p-4">
         <h2 className="text-sm font-semibold text-slate-950">{form.id ? "Edit answer" : "Add answer"}</h2>
@@ -269,15 +306,38 @@ export function AnswerBankManager() {
       <section className="rounded-lg border border-slate-200 bg-white p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-sm font-semibold text-slate-950">Saved answers</h2>
-          <label className="relative block">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden="true" />
-            <input
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search"
-              className="h-10 w-full min-w-64 rounded-md border border-slate-300 bg-white pl-9 pr-3 text-sm text-slate-950"
-            />
-          </label>
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="relative block">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden="true" />
+              <input
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Search words"
+                className="h-10 w-full min-w-64 rounded-md border border-slate-300 bg-white pl-9 pr-3 text-sm text-slate-950"
+              />
+            </label>
+            <select
+              value={categoryFilter}
+              onChange={(event) => setCategoryFilter(event.target.value as "all" | QuestionCategory)}
+              className="h-10 rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-950"
+            >
+              <option value="all">All categories</option>
+              {categoryOptions.map((category) => (
+                <option key={category} value={category}>
+                  {categoryLabel(category)}
+                </option>
+              ))}
+            </select>
+            <label className="inline-flex h-10 items-center gap-2 rounded-md border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700">
+              <input
+                type="checkbox"
+                checked={sensitiveOnly}
+                onChange={(event) => setSensitiveOnly(event.target.checked)}
+                className="h-4 w-4 rounded border-slate-300"
+              />
+              Sensitive only
+            </label>
+          </div>
         </div>
 
         <div className="mt-4 space-y-3">

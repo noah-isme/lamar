@@ -10,6 +10,10 @@ function hasValue(value: string | null | undefined): boolean {
   return valueOrEmpty(value).trim().length > 0;
 }
 
+function formatDate(value: Date | null): string {
+  return value ? value.toISOString().slice(0, 10) : "";
+}
+
 export function profileRecordToDraft(profile: ProfileRecord): LocalProfileDraft {
   return {
     fullName: valueOrEmpty(profile.fullName),
@@ -17,10 +21,30 @@ export function profileRecordToDraft(profile: ProfileRecord): LocalProfileDraft 
     email: valueOrEmpty(profile.email),
     phone: valueOrEmpty(profile.phone),
     address: valueOrEmpty(profile.address),
-    skills: profile.skills.map((skill) => skill.name).join("\n"),
-    projects: profile.projects
-      .map((project) => [project.name, project.description, project.techStack, project.role].filter(Boolean).join("\n"))
-      .join("\n\n"),
+    education: profile.education.map((education) => ({
+      institution: education.institution,
+      degree: valueOrEmpty(education.degree),
+      major: valueOrEmpty(education.major),
+      startYear: education.startYear?.toString() ?? "",
+      endYear: education.endYear?.toString() ?? ""
+    })),
+    experiences: profile.experiences.map((experience) => ({
+      company: experience.company,
+      role: experience.role,
+      description: valueOrEmpty(experience.description),
+      startDate: formatDate(experience.startDate),
+      endDate: formatDate(experience.endDate)
+    })),
+    projects: profile.projects.map((project) => ({
+      name: project.name,
+      description: valueOrEmpty(project.description),
+      techStack: valueOrEmpty(project.techStack),
+      role: valueOrEmpty(project.role)
+    })),
+    skills: profile.skills.map((skill) => ({
+      name: skill.name,
+      category: valueOrEmpty(skill.category)
+    })),
     availability: valueOrEmpty(profile.preferences?.availability),
     expectedSalary: valueOrEmpty(profile.preferences?.expectedSalary),
     relocationPreference: valueOrEmpty(profile.preferences?.relocationPreference),
@@ -57,6 +81,50 @@ export function profileRecordToKnowledgeItems(profile: ProfileRecord): Knowledge
       category: "technical_skill",
       summary: "Confirmed skills from saved profile.",
       content: profile.skills.map((skill) => skill.name).join("\n")
+    });
+  }
+
+  if (profile.education.length > 0) {
+    items.push({
+      sourceType: "profile",
+      sourceId: profile.id,
+      category: "education",
+      summary: "Confirmed education from saved profile.",
+      content: profile.education
+        .map((education) =>
+          [
+            education.institution,
+            education.degree,
+            education.major,
+            education.startYear?.toString(),
+            education.endYear?.toString()
+          ]
+            .filter(Boolean)
+            .join(" - ")
+        )
+        .join("\n")
+    });
+  }
+
+  if (profile.experiences.length > 0) {
+    items.push({
+      sourceType: "profile",
+      sourceId: profile.id,
+      category: "work_experience",
+      summary: "Confirmed work experience from saved profile.",
+      content: profile.experiences
+        .map((experience) =>
+          [
+            experience.company,
+            experience.role,
+            experience.description,
+            experience.startDate?.toISOString().slice(0, 10),
+            experience.endDate?.toISOString().slice(0, 10)
+          ]
+            .filter(Boolean)
+            .join("\n")
+        )
+        .join("\n\n")
     });
   }
 
