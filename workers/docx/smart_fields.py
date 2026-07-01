@@ -63,14 +63,15 @@ class FieldCandidate:
 
 
 PROFILE_ALIASES: dict[str, list[str]] = {
-    "fullName": ["nama lengkap", "nama pelamar", "full name", "name"],
+    "positionApplied": ["posisi yang dilamar", "position applied", "applied position"],
+    "fullName": ["nama lengkap", "nama pelamar", "full name"],
     "birthPlace": ["tempat lahir", "birth place", "place of birth"],
     "birthDate": ["tanggal lahir", "birth date", "date of birth", "dob"],
     "idNumber": ["nomor ktp", "no ktp", "nik", "national id", "passport", "sim", "license number"],
     "addressKtp": ["alamat ktp", "address ktp", "ktp address"],
     "addressDomicile": ["alamat domisili", "domicile address", "current address"],
     "address": ["alamat", "address"],
-    "phone": ["nomor hp", "no hp", "telepon", "phone", "mobile", "whatsapp"],
+    "phone": ["nomor hp", "no hp", "telepon", "phone", "mobile", "whatsapp", "hanphone", "handphone"],
     "email": ["email", "e-mail", "alamat email"],
     "availability": ["kapan mulai", "mulai bekerja", "availability", "available to start", "when can you start"],
     "expectedSalary": ["gaji yang diharapkan", "ekspektasi gaji", "expected salary", "salary expectation"],
@@ -81,6 +82,18 @@ PROFILE_ALIASES: dict[str, list[str]] = {
     "legalHistory": ["polisi", "pidana", "kriminal", "legal history", "criminal", "police"],
     "healthHistory": ["sakit", "penyakit", "kesehatan", "rawat inap", "health history", "medical", "illness"],
 }
+
+QUESTION_CATEGORY_PATTERNS: list[tuple[str, list[re.Pattern[str]]]] = [
+    ("company_history", [re.compile(r"pernah melamar.*perusahaan ini", re.I)]),
+    ("current_employment", [re.compile(r"melamar.*perusahaan lain", re.I)]),
+    ("reference_contact", [re.compile(r"teman|saudara|referensi|hubungan anda", re.I)]),
+    ("health_history", [re.compile(r"sakit|perawatan intensif|kecelakaan", re.I)]),
+    ("legal_history", [re.compile(r"polisi|pidana|kriminal", re.I)]),
+    ("relocation", [re.compile(r"bertugas keluar kota|ditempatkan.*indonesia|luar kota", re.I)]),
+    ("availability", [re.compile(r"kapan.*mulai bekerja", re.I)]),
+    ("contract_status", [re.compile(r"terikat kontrak", re.I)]),
+    ("part_time_work", [re.compile(r"part time|pekerjaan paruh waktu", re.I)]),
+]
 
 CATEGORY_ALIASES: dict[str, str] = {
     "availability": "availability",
@@ -114,6 +127,7 @@ SENSITIVE_KEYS = {
     "current_employment",
     "contract_status",
     "part_time_work",
+    "reference_contact",
     "personal_data",
 }
 
@@ -121,9 +135,12 @@ QUESTION_HINTS = (
     "?",
     "apakah",
     "bersedia",
+    "bersediakah",
+    "bila diterima",
     "kapan",
     "mengapa",
     "jelaskan",
+    "sebutkan",
     "have you",
     "are you",
     "when can",
@@ -132,7 +149,7 @@ QUESTION_HINTS = (
 
 
 def normalize_text(value: str) -> str:
-    return re.sub(r"\s+", " ", re.sub(r"[^\w\s@.+/-]", " ", value.lower())).strip()
+    return re.sub(r"\s+", " ", re.sub(r"[^\w\s@+/-]", " ", value.lower())).strip()
 
 
 def visible_text(value: str) -> str:
@@ -151,22 +168,47 @@ def split_label(value: str) -> str:
     return text
 
 
+def has_question_hint(label: str) -> bool:
+    normalized = normalize_text(label)
+    return label.strip().endswith("?") or any(hint in normalized for hint in QUESTION_HINTS if hint != "?")
+
+
+def alias_matches(normalized: str, alias: str) -> bool:
+    normalized_alias = normalize_text(alias)
+
+    if normalized == normalized_alias:
+        return True
+
+    normalized_tokens = normalized.split()
+    alias_tokens = normalized_alias.split()
+
+    if len(normalized) <= 3 or len(normalized_alias) <= 3:
+        return False
+
+    if len(alias_tokens) == 1:
+        return normalized_alias in normalized_tokens
+
+    return normalized_alias in normalized
+
+
 def map_label(label: str) -> tuple[str, Confidence]:
     normalized = normalize_text(split_label(label))
 
     for key, aliases in PROFILE_ALIASES.items():
         for alias in aliases:
-            normalized_alias = normalize_text(alias)
-            if normalized == normalized_alias:
+            if normalized == normalize_text(alias):
                 return CATEGORY_ALIASES.get(key, key), "high"
 
     for key, aliases in PROFILE_ALIASES.items():
         for alias in aliases:
-            normalized_alias = normalize_text(alias)
-            if normalized_alias in normalized or normalized in normalized_alias:
+            if alias_matches(normalized, alias):
                 return CATEGORY_ALIASES.get(key, key), "medium"
 
-    if any(hint in normalized for hint in QUESTION_HINTS) or label.strip().endswith("?"):
+    for category, patterns in QUESTION_CATEGORY_PATTERNS:
+        if any(pattern.search(normalized) for pattern in patterns):
+            return category, "medium"
+
+    if has_question_hint(label):
         return "other", "low"
 
     return "other", "low"
@@ -205,9 +247,23 @@ def make_candidate(
     )
 
 
+def should_keep_candidate(candidate: FieldCandidate) -> bool:
+    if candidate.category != "other":
+        return True
+
+    if candidate.detectionStrategy == "checkbox_group":
+        return True
+
+    return has_question_hint(candidate.labelText)
+
+
 def iter_table_candidates(document: Any) -> Iterable[FieldCandidate]:
     for table_index, table in enumerate(document.tables):
         rows = table.rows
+        first_row_text = " ".join(visible_text(cell.text) for cell in rows[0].cells) if rows else ""
+        if "FORMULIR" in first_row_text.upper() and "PELAMAR" in first_row_text.upper():
+            continue
+
         for row_index, row in enumerate(rows):
             cells = row.cells
             for cell_index, cell in enumerate(cells):
@@ -216,6 +272,16 @@ def iter_table_candidates(document: Any) -> Iterable[FieldCandidate]:
                     continue
 
                 category, confidence = map_label(label)
+                normalized_label = normalize_text(label)
+                nearby_rows = rows[max(0, row_index - 2) : row_index + 1]
+                nearby_text = normalize_text(" ".join(cell.text for nearby_row in nearby_rows for cell in nearby_row.cells))
+                if category == "other" and "lahir" in nearby_text:
+                    if normalized_label == "tempat":
+                        category = "birthPlace"
+                        confidence = "medium"
+                    elif normalized_label == "tanggal":
+                        category = "birthDate"
+                        confidence = "medium"
 
                 if any(mark in label for mark in ("☐", "□")):
                     location = DocumentLocation("table", table_index, row_index, cell_index)
@@ -291,13 +357,34 @@ def block_snapshot(document: Any) -> list[dict[str, Any]]:
 
 def dedupe_candidates(candidates: Iterable[FieldCandidate]) -> list[FieldCandidate]:
     seen_targets: set[str] = set()
+    seen_semantic: set[str] = set()
     results: list[FieldCandidate] = []
 
     for candidate in candidates:
+        if not should_keep_candidate(candidate):
+            continue
+
         target_key = json.dumps(asdict(candidate.answerTarget.location), sort_keys=True)
         if target_key in seen_targets:
             continue
+
+        location = candidate.answerTarget.location
+        semantic_key = "|".join(
+            [
+                candidate.normalizedLabel,
+                candidate.category,
+                location.blockType,
+                str(location.blockIndex),
+                str(location.rowIndex),
+                candidate.detectionStrategy,
+                candidate.answerTarget.mode,
+            ]
+        )
+        if semantic_key in seen_semantic:
+            continue
+
         seen_targets.add(target_key)
+        seen_semantic.add(semantic_key)
         results.append(candidate)
 
     return results

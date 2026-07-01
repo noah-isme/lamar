@@ -100,3 +100,11 @@ export const smartFillMappingsSchema = z.array(
     answerTarget: smartAnswerTargetSchema
   })
 );
+
+export const templateSessionUpdateSchema = z.object({
+  detectedFields: z.unknown().optional(),
+  mappings: z.unknown().optional(),
+  placeholders: z.unknown().optional()
+});
+
+export const placeholderValuesSchema = z.record(z.string());

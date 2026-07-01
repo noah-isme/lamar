@@ -1,7 +1,7 @@
-import { getDefaultProfile, listAnswerBankItems, listCvDocuments } from "@lamar/database";
+import { createTemplateDocument, getDefaultProfile, listAnswerBankItems, listCvDocuments } from "@lamar/database";
 import { NextResponse } from "next/server";
 import { profileRecordToKnowledgeItems } from "@/lib/server/profile-mapping";
-import { analyzeSmartDocx, answerBankToKnowledgeItems, cvToKnowledgeItems, enrichSmartFieldSuggestions } from "@/lib/server/smart-docx";
+import { analyzeSmartDocxBytes, answerBankToKnowledgeItems, cvToKnowledgeItems, enrichSmartFieldSuggestions } from "@/lib/server/smart-docx";
 
 export const runtime = "nodejs";
 
@@ -14,8 +14,9 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Upload a .docx file to analyze." }, { status: 400 });
     }
 
+    const bytes = new Uint8Array(await file.arrayBuffer());
     const [analysis, profile, answerBankItems, cvDocuments] = await Promise.all([
-      analyzeSmartDocx(file),
+      analyzeSmartDocxBytes(file.name, bytes),
       getDefaultProfile(),
       listAnswerBankItems(),
       listCvDocuments()
@@ -27,9 +28,27 @@ export async function POST(request: Request) {
       ...cvToKnowledgeItems(cvDocuments)
     ];
 
+    const candidates = enrichSmartFieldSuggestions(analysis.candidates, profile, context);
+    const mappings = candidates.map((candidate) => ({
+      id: candidate.id,
+      answer: candidate.suggestedAnswer,
+      approved: false,
+      skipped: false,
+      answerTarget: candidate.answerTarget
+    }));
+    const template = await createTemplateDocument({
+      fileName: file.name,
+      mode: "smart",
+      originalDocx: bytes,
+      detectedFields: candidates,
+      mappings
+    });
+
     return NextResponse.json({
+      templateId: template.id,
       blocks: analysis.blocks,
-      candidates: enrichSmartFieldSuggestions(analysis.candidates, profile, context),
+      candidates,
+      mappings,
       contextCount: context.length
     });
   } catch (error) {

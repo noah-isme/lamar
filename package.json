@@ -10,6 +10,7 @@
     "lint": "pnpm --filter @lamar/web lint",
     "test": "vitest run",
     "test:watch": "vitest",
+    "docx:smoke": ".venv-docx/bin/python workers/docx/smoke_test.py",
     "typecheck": "pnpm -r typecheck",
     "prisma:db:create": "node packages/database/scripts/create-sqlite-db.mjs",
     "prisma:generate": "XDG_CACHE_HOME=/tmp/lamar-cache npm_config_ignore_workspace_root_check=true prisma generate --schema packages/database/prisma/schema.prisma",

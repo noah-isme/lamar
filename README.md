@@ -37,8 +37,18 @@ python3 -m venv .venv-docx
 .venv-docx/bin/pip install -r workers/docx/requirements.txt
 ```
 
-Then set `LAMAR_DOCX_PYTHON` in `.env` if the app should use that virtualenv:
+Then set `LAMAR_DOCX_PYTHON` in `.env` so the app uses that virtualenv:
 
 ```env
 LAMAR_DOCX_PYTHON=".venv-docx/bin/python"
 ```
+
+Run the representative target-form smoke test with:
+
+```bash
+pnpm docx:smoke
+```
+
+Template sessions are stored in SQLite so detected smart fields, placeholder values, and mappings can be reopened without analyzing the same DOCX again.
+
+PDF export uses LibreOffice headless when available. If LibreOffice is not on `PATH`, set `LIBREOFFICE_BIN` in `.env`; otherwise the UI shows a fallback error instead of failing silently.

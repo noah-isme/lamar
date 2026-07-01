@@ -60,6 +60,7 @@ export type SmartFillMapping = {
 };
 
 export type ProfileFieldKey =
+  | "positionApplied"
   | "fullName"
   | "birthPlace"
   | "birthDate"
@@ -126,11 +127,31 @@ async function resolveWorkerPath() {
   throw new Error("Smart DOCX worker not found.");
 }
 
+async function resolvePythonBin() {
+  const configured = process.env.LAMAR_DOCX_PYTHON || "python3";
+
+  if (path.isAbsolute(configured) || !configured.includes(path.sep)) {
+    return configured;
+  }
+
+  const candidates = [path.resolve(process.cwd(), configured), path.resolve(process.cwd(), "../..", configured)];
+  for (const candidate of candidates) {
+    try {
+      await access(candidate);
+      return candidate;
+    } catch {
+      // Try the next common workspace cwd.
+    }
+  }
+
+  return configured;
+}
+
 async function runWorker<T>(args: string[]): Promise<T> {
   const workerPath = await resolveWorkerPath();
 
   try {
-    const pythonBin = process.env.LAMAR_DOCX_PYTHON || "python3";
+    const pythonBin = await resolvePythonBin();
     const { stdout } = await execFileAsync(pythonBin, [workerPath, ...args], {
       maxBuffer: 20 * 1024 * 1024
     });
@@ -164,12 +185,12 @@ async function cleanup(paths: string[]) {
   );
 }
 
-export async function analyzeSmartDocx(file: File): Promise<WorkerAnalyzeResult> {
-  if (!file.name.toLowerCase().endsWith(".docx")) {
+export async function analyzeSmartDocxBytes(fileName: string, bytes: Uint8Array): Promise<WorkerAnalyzeResult> {
+  if (!fileName.toLowerCase().endsWith(".docx")) {
     throw new Error("Only .docx files are supported.");
   }
 
-  const inputPath = await writeTempFile("analyze", file.name, Buffer.from(await file.arrayBuffer()));
+  const inputPath = await writeTempFile("analyze", fileName, Buffer.from(bytes));
 
   try {
     return await runWorker<WorkerAnalyzeResult>(["analyze", inputPath]);
@@ -178,14 +199,18 @@ export async function analyzeSmartDocx(file: File): Promise<WorkerAnalyzeResult>
   }
 }
 
-export async function fillSmartDocx(file: File, mappings: SmartFillMapping[]) {
-  if (!file.name.toLowerCase().endsWith(".docx")) {
+export async function analyzeSmartDocx(file: File): Promise<WorkerAnalyzeResult> {
+  return analyzeSmartDocxBytes(file.name, new Uint8Array(await file.arrayBuffer()));
+}
+
+export async function fillSmartDocxBytes(fileName: string, bytes: Uint8Array, mappings: SmartFillMapping[]) {
+  if (!fileName.toLowerCase().endsWith(".docx")) {
     throw new Error("Only .docx files are supported.");
   }
 
-  const inputPath = await writeTempFile("fill", file.name, Buffer.from(await file.arrayBuffer()));
+  const inputPath = await writeTempFile("fill", fileName, Buffer.from(bytes));
   const mappingsPath = await writeTempFile("mappings", "mappings.json", Buffer.from(JSON.stringify(mappings)));
-  const outputPath = path.join(tmpdir(), "lamar-smart-docx", `filled-${randomUUID()}-${file.name.replace(/[^\w.-]/g, "_")}`);
+  const outputPath = path.join(tmpdir(), "lamar-smart-docx", `filled-${randomUUID()}-${fileName.replace(/[^\w.-]/g, "_")}`);
 
   try {
     const result = await runWorker<WorkerFillResult>(["fill", inputPath, outputPath, mappingsPath]);
@@ -197,6 +222,10 @@ export async function fillSmartDocx(file: File, mappings: SmartFillMapping[]) {
   } finally {
     await cleanup([inputPath, mappingsPath, outputPath]);
   }
+}
+
+export async function fillSmartDocx(file: File, mappings: SmartFillMapping[]) {
+  return fillSmartDocxBytes(file.name, new Uint8Array(await file.arrayBuffer()), mappings);
 }
 
 function directProfileAnswer(category: SmartFieldCandidate["category"], profile: ProfileRecord): string {

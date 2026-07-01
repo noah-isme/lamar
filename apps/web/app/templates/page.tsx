@@ -1,4 +1,5 @@
 import { FileText } from "lucide-react";
+import { PlaceholderTemplateFiller } from "@/components/templates/placeholder-template-filler";
 import { SmartFieldDetection } from "@/components/templates/smart-field-detection";
 
 const placeholderExamples = ["{{full_name}}", "{{availability_answer}}", "{{gender_male}}", "{{gender_female}}"];
@@ -30,6 +31,7 @@ export default function TemplatesPage() {
       </section>
 
       <SmartFieldDetection />
+      <PlaceholderTemplateFiller />
     </div>
   );
 }

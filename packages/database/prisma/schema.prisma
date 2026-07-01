@@ -24,6 +24,7 @@ model Profile {
   preferences     Preference?
   answerBankItems AnswerBankItem[]
   cvDocuments     CvDocument[]
+  templateDocuments TemplateDocument[]
 }
 
 model Education {
@@ -110,4 +111,18 @@ model GeneratedAnswer {
   evidenceJson String?
   approved     Boolean  @default(false)
   createdAt    DateTime @default(now())
+}
+
+model TemplateDocument {
+  id                 String   @id @default(cuid())
+  profileId          String
+  fileName           String
+  mode               String
+  originalDocx       Bytes
+  detectedFieldsJson String?
+  mappingsJson       String?
+  placeholdersJson   String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+  profile            Profile  @relation(fields: [profileId], references: [id], onDelete: Cascade)
 }

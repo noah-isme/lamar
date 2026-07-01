@@ -1,9 +1,11 @@
 node_modules
+.venv-docx
 .next
 out
 dist
 coverage
 .env
+__pycache__/
 *.db
 *.db-journal
 *.sqlite

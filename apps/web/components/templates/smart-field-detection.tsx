@@ -1,7 +1,7 @@
 "use client";
 
-import { Check, Download, FileSearch, Save, SkipForward, Upload } from "lucide-react";
-import { useMemo, useState } from "react";
+import { Check, Download, FileDown, FileSearch, Save, SkipForward, Upload } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import { ConfidenceBadge } from "@/components/status-badge";
 
 type ConfidenceLevel = "high" | "medium" | "low";
@@ -43,7 +43,17 @@ type EditableField = SmartFieldSuggestion & {
   savedToBank: boolean;
 };
 
+type TemplateSession = {
+  id: string;
+  fileName: string;
+  mode: "smart" | "placeholder";
+  detectedFields: unknown;
+  mappings: unknown;
+  updatedAt: string;
+};
+
 const mappingOptions = [
+  ["positionApplied", "Position applied"],
   ["fullName", "Full name"],
   ["birthPlace", "Birth place"],
   ["birthDate", "Birth date"],
@@ -153,18 +163,129 @@ function answerBankCategory(category: string) {
   return category;
 }
 
+function isSmartFieldSuggestion(value: unknown): value is SmartFieldSuggestion {
+  return Boolean(value && typeof value === "object" && "id" in value && "labelText" in value && "answerTarget" in value);
+}
+
+function hydrateFields(detectedFields: unknown, mappings: unknown): EditableField[] {
+  const mappingById = new Map<string, Partial<EditableField>>();
+
+  if (Array.isArray(mappings)) {
+    for (const mapping of mappings) {
+      if (mapping && typeof mapping === "object" && "id" in mapping && typeof mapping.id === "string") {
+        mappingById.set(mapping.id, mapping as Partial<EditableField>);
+      }
+    }
+  }
+
+  if (!Array.isArray(detectedFields)) {
+    return [];
+  }
+
+  return detectedFields.filter(isSmartFieldSuggestion).map((field) => {
+    const mapping = mappingById.get(field.id);
+    return {
+      ...field,
+      answer: typeof mapping?.answer === "string" ? mapping.answer : field.suggestedAnswer,
+      approved: Boolean(mapping?.approved),
+      skipped: Boolean(mapping?.skipped),
+      savedToBank: false
+    };
+  });
+}
+
+function downloadBlob(blob: Blob, fileName: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = fileName;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
 export function SmartFieldDetection() {
   const [file, setFile] = useState<File | null>(null);
+  const [templateId, setTemplateId] = useState<string | null>(null);
+  const [sessions, setSessions] = useState<TemplateSession[]>([]);
   const [fields, setFields] = useState<EditableField[]>([]);
   const [contextCount, setContextCount] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [isFilling, setIsFilling] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const [lastDocx, setLastDocx] = useState<{ blob: Blob; fileName: string } | null>(null);
 
   const approvedCount = useMemo(() => buildMappings(fields).length, [fields]);
+  const smartSessions = sessions.filter((session) => session.mode === "smart");
+
+  useEffect(() => {
+    void loadSessions();
+  }, []);
 
   function updateField(id: string, updater: (field: EditableField) => EditableField) {
     setFields((current) => current.map((field) => (field.id === id ? updater(field) : field)));
+  }
+
+  async function loadSessions() {
+    const response = await fetch("/api/templates");
+    if (!response.ok) {
+      return;
+    }
+    setSessions((await response.json()) as TemplateSession[]);
+  }
+
+  function restoreSession(session: TemplateSession) {
+    setTemplateId(session.id);
+    setFile(null);
+    setFields(hydrateFields(session.detectedFields, session.mappings));
+    setContextCount(0);
+    setLastDocx(null);
+    setNotice(`Loaded saved session for ${session.fileName}.`);
+    setError(null);
+  }
+
+  async function saveProgress() {
+    if (!templateId) {
+      setError("Analyze a DOCX first before saving progress.");
+      return;
+    }
+
+    setIsSaving(true);
+    setError(null);
+    setNotice(null);
+
+    try {
+      const response = await fetch(`/api/templates/${templateId}`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          detectedFields: fields,
+          mappings: fields.map((field) => ({
+            id: field.id,
+            answer: field.answer,
+            approved: field.approved,
+            skipped: field.skipped,
+            answerTarget: field.answerTarget
+          }))
+        })
+      });
+
+      if (!response.ok) {
+        const payload = (await response.json()) as { error?: string };
+        throw new Error(payload.error ?? "Failed to save template progress.");
+      }
+
+      await loadSessions();
+      setNotice("Template progress saved.");
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : "Failed to save template progress.");
+    } finally {
+      setIsSaving(false);
+    }
   }
 
   async function analyze() {
@@ -183,22 +304,35 @@ export function SmartFieldDetection() {
         method: "POST",
         body: formData
       });
-      const payload = (await response.json()) as { candidates?: SmartFieldSuggestion[]; contextCount?: number; error?: string };
+      const payload = (await response.json()) as {
+        templateId?: string;
+        candidates?: SmartFieldSuggestion[];
+        mappings?: Array<{ id: string; answer: string; approved: boolean; skipped: boolean }>;
+        contextCount?: number;
+        error?: string;
+      };
 
       if (!response.ok) {
         throw new Error(payload.error ?? "Failed to analyze DOCX fields.");
       }
 
+      setTemplateId(payload.templateId ?? null);
       setContextCount(payload.contextCount ?? 0);
       setFields(
-        (payload.candidates ?? []).map((candidate) => ({
-          ...candidate,
-          answer: candidate.suggestedAnswer,
-          approved: false,
-          skipped: false,
-          savedToBank: false
-        }))
+        (payload.candidates ?? []).map((candidate) => {
+          const mapping = payload.mappings?.find((item) => item.id === candidate.id);
+          return {
+            ...candidate,
+            answer: mapping?.answer ?? candidate.suggestedAnswer,
+            approved: Boolean(mapping?.approved),
+            skipped: Boolean(mapping?.skipped),
+            savedToBank: false
+          };
+        })
       );
+      setLastDocx(null);
+      setNotice("Smart fields detected and saved as a template session.");
+      await loadSessions();
     } catch (analyzeError) {
       setError(analyzeError instanceof Error ? analyzeError.message : "Failed to analyze DOCX fields.");
     } finally {
@@ -207,8 +341,8 @@ export function SmartFieldDetection() {
   }
 
   async function fillDocument() {
-    if (!file) {
-      setError("Choose the original .docx file first.");
+    if (!templateId && !file) {
+      setError("Analyze a DOCX or load a saved session first.");
       return;
     }
 
@@ -223,7 +357,11 @@ export function SmartFieldDetection() {
 
     try {
       const formData = new FormData();
-      formData.append("file", file);
+      if (templateId) {
+        formData.append("templateId", templateId);
+      } else if (file) {
+        formData.append("file", file);
+      }
       formData.append("mappings", JSON.stringify(mappings));
 
       const response = await fetch("/api/templates/smart-fill", {
@@ -237,12 +375,11 @@ export function SmartFieldDetection() {
       }
 
       const blob = await response.blob();
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = file.name.replace(/\.docx$/i, "-filled.docx");
-      link.click();
-      URL.revokeObjectURL(url);
+      const outputName = (file?.name ?? "smart-template.docx").replace(/\.docx$/i, "-filled.docx");
+      setLastDocx({ blob, fileName: outputName });
+      downloadBlob(blob, outputName);
+      await loadSessions();
+      setNotice("Filled DOCX generated. You can export it to PDF if LibreOffice is available.");
     } catch (fillError) {
       setError(fillError instanceof Error ? fillError.message : "Failed to fill DOCX fields.");
     } finally {
@@ -283,6 +420,36 @@ export function SmartFieldDetection() {
     }
   }
 
+  async function exportLastPdf() {
+    if (!lastDocx) {
+      setError("Generate a filled DOCX before exporting PDF.");
+      return;
+    }
+
+    setIsExportingPdf(true);
+    setError(null);
+
+    try {
+      const formData = new FormData();
+      formData.append("file", new File([lastDocx.blob], lastDocx.fileName));
+      const response = await fetch("/api/templates/export-pdf", {
+        method: "POST",
+        body: formData
+      });
+
+      if (!response.ok) {
+        const payload = (await response.json()) as { error?: string };
+        throw new Error(payload.error ?? "PDF export unavailable.");
+      }
+
+      downloadBlob(await response.blob(), lastDocx.fileName.replace(/\.docx$/i, ".pdf"));
+    } catch (pdfError) {
+      setError(pdfError instanceof Error ? pdfError.message : "PDF export unavailable.");
+    } finally {
+      setIsExportingPdf(false);
+    }
+  }
+
   return (
     <section className="space-y-4 rounded-lg border border-slate-200 bg-white p-4">
       <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
@@ -302,8 +469,11 @@ export function SmartFieldDetection() {
               className="sr-only"
               onChange={(event) => {
                 setFile(event.target.files?.[0] ?? null);
+                setTemplateId(null);
                 setFields([]);
+                setLastDocx(null);
                 setError(null);
+                setNotice(null);
               }}
             />
           </label>
@@ -318,6 +488,15 @@ export function SmartFieldDetection() {
           </button>
           <button
             type="button"
+            onClick={saveProgress}
+            disabled={!templateId || fields.length === 0 || isSaving}
+            className="inline-flex items-center gap-2 rounded-md border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 disabled:cursor-not-allowed disabled:text-slate-400"
+          >
+            <Save className="h-4 w-4" aria-hidden="true" />
+            {isSaving ? "Saving..." : "Save progress"}
+          </button>
+          <button
+            type="button"
             onClick={fillDocument}
             disabled={approvedCount === 0 || isFilling}
             className="inline-flex items-center gap-2 rounded-md border border-emerald-700 bg-emerald-700 px-3 py-2 text-sm font-medium text-white disabled:cursor-not-allowed disabled:border-slate-300 disabled:bg-slate-300"
@@ -325,17 +504,44 @@ export function SmartFieldDetection() {
             <Download className="h-4 w-4" aria-hidden="true" />
             {isFilling ? "Filling..." : `Fill ${approvedCount || ""}`.trim()}
           </button>
+          <button
+            type="button"
+            onClick={exportLastPdf}
+            disabled={!lastDocx || isExportingPdf}
+            className="inline-flex items-center gap-2 rounded-md border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 disabled:cursor-not-allowed disabled:text-slate-400"
+          >
+            <FileDown className="h-4 w-4" aria-hidden="true" />
+            {isExportingPdf ? "Exporting..." : "Export PDF"}
+          </button>
         </div>
       </div>
 
-      {file ? (
+      {smartSessions.length > 0 ? (
+        <div className="flex flex-wrap gap-2 rounded-md border border-slate-200 bg-slate-50 p-3">
+          <span className="py-1 text-xs font-medium uppercase tracking-wide text-slate-500">Saved sessions</span>
+          {smartSessions.slice(0, 5).map((session) => (
+            <button
+              key={session.id}
+              type="button"
+              onClick={() => restoreSession(session)}
+              className="rounded-md border border-slate-300 bg-white px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+            >
+              {session.fileName}
+            </button>
+          ))}
+        </div>
+      ) : null}
+
+      {file || templateId ? (
         <p className="text-xs text-slate-500">
-          Selected: <span className="font-medium text-slate-700">{file.name}</span>
+          Selected: <span className="font-medium text-slate-700">{file?.name ?? "saved template session"}</span>
+          {templateId ? ` · Session: ${templateId}` : ""}
           {contextCount > 0 ? ` · Context sources: ${contextCount}` : ""}
         </p>
       ) : null}
 
       {error ? <p className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">{error}</p> : null}
+      {notice ? <p className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-700">{notice}</p> : null}
 
       {isAnalyzing ? (
         <p className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600">

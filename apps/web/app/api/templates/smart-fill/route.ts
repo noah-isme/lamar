@@ -1,6 +1,7 @@
+import { getTemplateDocumentFile, updateTemplateDocument } from "@lamar/database";
 import { NextResponse } from "next/server";
 import { smartFillMappingsSchema } from "@/lib/server/schemas";
-import { fillSmartDocx } from "@/lib/server/smart-docx";
+import { fillSmartDocx, fillSmartDocxBytes } from "@/lib/server/smart-docx";
 
 export const runtime = "nodejs";
 
@@ -8,10 +9,11 @@ export async function POST(request: Request) {
   try {
     const formData = await request.formData();
     const file = formData.get("file");
+    const templateId = formData.get("templateId");
     const rawMappings = formData.get("mappings");
 
-    if (!(file instanceof File)) {
-      return NextResponse.json({ error: "Upload the original .docx file to fill." }, { status: 400 });
+    if (!(file instanceof File) && typeof templateId !== "string") {
+      return NextResponse.json({ error: "Upload the original .docx file or provide a template session." }, { status: 400 });
     }
 
     if (typeof rawMappings !== "string") {
@@ -25,8 +27,17 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Approve at least one field with an answer before filling." }, { status: 400 });
     }
 
-    const result = await fillSmartDocx(file, approvedMappings);
-    const outputName = file.name.replace(/\.docx$/i, "-filled.docx");
+    const template = typeof templateId === "string" ? await getTemplateDocumentFile(templateId) : null;
+    const result = template
+      ? await fillSmartDocxBytes(template.fileName, new Uint8Array(template.originalDocx), approvedMappings)
+      : await fillSmartDocx(file as File, approvedMappings);
+    const outputName = (template?.fileName ?? (file as File).name).replace(/\.docx$/i, "-filled.docx");
+
+    if (template) {
+      await updateTemplateDocument(template.id, {
+        mappings
+      });
+    }
 
     return new NextResponse(new Uint8Array(result.content), {
       headers: {
