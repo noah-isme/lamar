@@ -8,6 +8,8 @@ type CvDocument = {
   fileName: string;
   rawText: string;
   createdAt: string;
+  extractedFacts?: ExtractedCvFacts | null;
+  duplicateHints?: DuplicateHints | null;
 };
 
 type ExtractedCvFacts = {
@@ -101,6 +103,10 @@ function toggleIndex(values: number[], index: number) {
   return values.includes(index) ? values.filter((value) => value !== index) : [...values, index].sort((a, b) => a - b);
 }
 
+function factsFromDocument(document: CvDocument | null) {
+  return document?.extractedFacts ?? null;
+}
+
 export function CvImporter() {
   const [documents, setDocuments] = useState<CvDocument[]>([]);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -133,9 +139,14 @@ export function CvImporter() {
       }
 
       const data = (await response.json()) as CvDocument[];
+      const firstDocument = data[0] ?? null;
+      const restoredFacts = factsFromDocument(firstDocument);
       setDocuments(data);
-      setSelectedDocumentId(data[0]?.id ?? null);
-      setPreviewText(data[0]?.rawText ?? "");
+      setSelectedDocumentId(firstDocument?.id ?? null);
+      setPreviewText(firstDocument?.rawText ?? "");
+      setFacts(restoredFacts);
+      setDuplicateHints(firstDocument?.duplicateHints ?? null);
+      setSelection(restoredFacts ? buildDefaultSelection(restoredFacts, firstDocument?.duplicateHints ?? undefined) : buildDefaultSelection(emptyFacts));
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : "Failed to load CV documents.");
     } finally {
@@ -221,6 +232,17 @@ export function CvImporter() {
       setFacts(payload.facts);
       setDuplicateHints(payload.duplicateHints ?? null);
       setSelection(buildDefaultSelection(payload.facts, payload.duplicateHints));
+      setDocuments((current) =>
+        current.map((document) =>
+          document.id === selectedDocument.id
+            ? {
+                ...document,
+                extractedFacts: payload.facts ?? null,
+                duplicateHints: payload.duplicateHints ?? null
+              }
+            : document
+        )
+      );
       setNotice("Structured facts extracted. Review and edit before merging into profile.");
     } catch (extractError) {
       setError(extractError instanceof Error ? extractError.message : "Failed to extract structured facts.");
@@ -315,13 +337,14 @@ export function CvImporter() {
   }
 
   function chooseDocument(document: CvDocument) {
+    const restoredFacts = factsFromDocument(document);
     setSelectedDocumentId(document.id);
     setPreviewText(document.rawText);
-    setFacts(null);
-    setDuplicateHints(null);
-    setSelection(buildDefaultSelection(emptyFacts));
+    setFacts(restoredFacts);
+    setDuplicateHints(document.duplicateHints ?? null);
+    setSelection(restoredFacts ? buildDefaultSelection(restoredFacts, document.duplicateHints ?? undefined) : buildDefaultSelection(emptyFacts));
     setError("");
-    setNotice("");
+    setNotice(restoredFacts ? "Restored previously extracted facts for review." : "");
   }
 
   return (
@@ -337,10 +360,10 @@ export function CvImporter() {
       <section className="rounded-lg border border-slate-200 bg-white p-4">
         <div className="flex flex-wrap items-end gap-3">
           <label className="block flex-1">
-            <span className="text-sm font-medium text-slate-700">DOCX file</span>
+            <span className="text-sm font-medium text-slate-700">CV file</span>
             <input
               type="file"
-              accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+              accept=".docx,.pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/pdf"
               onChange={(event) => setSelectedFile(event.target.files?.[0] ?? null)}
               className="mt-1 block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-950"
             />
