@@ -1,12 +1,16 @@
+import { getAiProviderStatus } from "@lamar/ai";
 import { Settings } from "lucide-react";
 
-const settings = [
-  { label: "AI provider", value: "mock" },
-  { label: "Storage mode", value: "local-first" },
-  { label: "Telemetry", value: "off" }
-];
-
 export default function SettingsPage() {
+  const providerStatus = getAiProviderStatus();
+  const settings = [
+    { label: "AI provider", value: providerStatus.provider },
+    { label: "Provider config", value: providerStatus.configured ? "configured" : `missing ${providerStatus.missing.join(", ")}` },
+    { label: "AI model", value: providerStatus.model ?? "mock local rules" },
+    { label: "Storage mode", value: "local-first" },
+    { label: "Telemetry", value: "off" }
+  ];
+
   return (
     <div className="space-y-5">
       <div>

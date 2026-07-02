@@ -1,9 +1,9 @@
-import type { AnswerEvidence, ConfidenceLevel, QuestionCategory } from "@lamar/core";
+import type { AnswerEvidence, ConfidenceLevel, KnowledgeItem, QuestionCategory } from "@lamar/core";
 
 export type GenerateAnswerInput = {
   question: string;
   category: QuestionCategory;
-  context: AnswerEvidence[];
+  context: KnowledgeItem[];
   instruction: string;
   language?: "en" | "id";
 };

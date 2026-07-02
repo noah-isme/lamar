@@ -1,7 +1,7 @@
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createCvDocument, prisma, upsertDefaultProfile } from "@lamar/database";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as EXTRACT } from "./extract/route";
 import { POST as MERGE } from "./merge/route";
 
@@ -57,6 +57,12 @@ function jsonRequest(url: string, body: unknown) {
   });
 }
 
+function geminiResponse(payload: unknown) {
+  return {
+    output_text: JSON.stringify(payload)
+  };
+}
+
 describe("CV extraction and merge APIs", () => {
   beforeAll(async () => {
     await ensureSchema();
@@ -100,6 +106,16 @@ describe("CV extraction and merge APIs", () => {
       }
     });
     await prisma.$disconnect();
+  });
+
+  beforeEach(() => {
+    vi.stubEnv("AI_PROVIDER", "mock");
+    vi.stubEnv("GEMINI_API_KEY", "");
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
   });
 
   it("extracts structured facts and merges reviewed selections without duplicating profile rows", async () => {
@@ -166,5 +182,64 @@ describe("CV extraction and merge APIs", () => {
     expect(merged.summary.educationAdded).toBe(1);
     expect(merged.summary.experiencesAdded).toBe(1);
     expect(merged.summary.projectsAdded).toBe(1);
+  });
+
+  it("uses the configured Gemini provider for CV extraction", async () => {
+    vi.stubEnv("AI_PROVIDER", "gemini");
+    vi.stubEnv("GEMINI_API_KEY", "test-key");
+    const fetchMock = vi.fn(async () =>
+      new Response(
+        JSON.stringify(
+          geminiResponse({
+            personal: {
+              fullName: "Gemini Applicant",
+              headline: "Backend Developer",
+              email: "gemini@example.com",
+              phone: "",
+              address: ""
+            },
+            education: [],
+            experiences: [],
+            projects: [],
+            skills: [
+              {
+                name: "Node.js",
+                category: "Technical"
+              }
+            ],
+            warnings: [],
+            sourceSummary: "Extracted by Gemini."
+          })
+        ),
+        {
+          status: 200,
+          headers: {
+            "Content-Type": "application/json"
+          }
+        }
+      )
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const cvDocument = await createCvDocument({
+      fileName: `${testToken}-gemini-cv.docx`,
+      rawText: "Gemini Applicant\nBackend Developer\ngemini@example.com\nSkills: Node.js"
+    });
+
+    const extractResponse = await EXTRACT(
+      jsonRequest("/api/cv/extract", {
+        cvDocumentId: cvDocument.id
+      })
+    );
+    const extracted = await extractResponse.json();
+
+    expect(extractResponse.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(extracted.facts.personal.fullName).toBe("Gemini Applicant");
+    expect(extracted.facts.skills).toEqual([
+      {
+        name: "Node.js",
+        category: "Technical"
+      }
+    ]);
   });
 });
