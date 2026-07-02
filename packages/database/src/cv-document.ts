@@ -30,3 +30,27 @@ export async function listCvDocuments() {
     }
   });
 }
+
+export async function getCvDocument(id: string) {
+  await ensureDefaultProfile();
+
+  return prisma.cvDocument.findFirstOrThrow({
+    where: {
+      id,
+      profileId: DEFAULT_PROFILE_ID
+    }
+  });
+}
+
+export async function updateCvDocumentExtractedJson(id: string, extractedJson: unknown) {
+  const existing = await getCvDocument(id);
+
+  return prisma.cvDocument.update({
+    where: {
+      id: existing.id
+    },
+    data: {
+      extractedJson: JSON.stringify(extractedJson)
+    }
+  });
+}
