@@ -15,6 +15,7 @@ export type DocumentLocation = {
   rowIndex?: number | null;
   cellIndex?: number | null;
   paragraphIndex?: number | null;
+  checkboxIndex?: number | null;
 };
 
 export type SmartAnswerTarget = {
@@ -64,6 +65,11 @@ export type ProfileFieldKey =
   | "fullName"
   | "birthPlace"
   | "birthDate"
+  | "gender"
+  | "religion"
+  | "maritalStatus"
+  | "vehicleOwnership"
+  | "drivingLicense"
   | "idNumber"
   | "addressKtp"
   | "addressDomicile"

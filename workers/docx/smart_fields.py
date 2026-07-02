@@ -42,6 +42,7 @@ class DocumentLocation:
     rowIndex: int | None = None
     cellIndex: int | None = None
     paragraphIndex: int | None = None
+    checkboxIndex: int | None = None
 
 
 @dataclass
@@ -67,7 +68,12 @@ PROFILE_ALIASES: dict[str, list[str]] = {
     "fullName": ["nama lengkap", "nama pelamar", "full name"],
     "birthPlace": ["tempat lahir", "birth place", "place of birth"],
     "birthDate": ["tanggal lahir", "birth date", "date of birth", "dob"],
-    "idNumber": ["nomor ktp", "no ktp", "nik", "national id", "passport", "sim", "license number"],
+    "gender": ["jenis kelamin", "gender", "sex"],
+    "religion": ["agama", "religion"],
+    "maritalStatus": ["status perkawinan", "status pernikahan", "status marital", "marital status"],
+    "vehicleOwnership": ["kendaraan", "kepemilikan kendaraan", "vehicle ownership", "vehicle"],
+    "drivingLicense": ["sim", "surat izin mengemudi", "driving license"],
+    "idNumber": ["nomor ktp", "no ktp", "nik", "national id", "passport", "license number"],
     "addressKtp": ["alamat ktp", "address ktp", "ktp address"],
     "addressDomicile": ["alamat domisili", "domicile address", "current address"],
     "address": ["alamat", "address"],
@@ -81,9 +87,49 @@ PROFILE_ALIASES: dict[str, list[str]] = {
     "partTimeStatus": ["part time", "paruh waktu", "pekerjaan sampingan", "side job"],
     "legalHistory": ["polisi", "pidana", "kriminal", "legal history", "criminal", "police"],
     "healthHistory": ["sakit", "penyakit", "kesehatan", "rawat inap", "health history", "medical", "illness"],
+    "education": [
+        "pendidikan",
+        "pendidikan formal",
+        "pendidikan terakhir",
+        "riwayat pendidikan",
+        "nama sekolah",
+        "nama universitas",
+        "universitas",
+        "sekolah",
+        "jurusan",
+        "ipk",
+        "gpa",
+    ],
+    "work_experience": [
+        "pengalaman kerja",
+        "riwayat pekerjaan",
+        "riwayat kerja",
+        "nama perusahaan",
+        "perusahaan",
+        "jabatan",
+        "posisi",
+        "pekerjaan terakhir",
+    ],
+    "technical_skill": [
+        "keahlian",
+        "keterampilan",
+        "skill",
+        "bahasa asing",
+        "kemampuan bahasa",
+        "software",
+        "komputer",
+        "aplikasi",
+    ],
+    "reference_contact": ["referensi", "nama referensi", "reference", "contact person"],
+    "personal_data": ["susunan keluarga", "data keluarga", "nama ayah", "nama ibu", "nama suami", "nama istri"],
 }
 
 QUESTION_CATEGORY_PATTERNS: list[tuple[str, list[re.Pattern[str]]]] = [
+    ("education", [re.compile(r"pendidikan|sekolah|universitas|jurusan|ipk", re.I)]),
+    ("work_experience", [re.compile(r"pengalaman kerja|riwayat kerja|nama perusahaan|jabatan", re.I)]),
+    ("technical_skill", [re.compile(r"bahasa asing|kemampuan bahasa|software|keahlian|keterampilan", re.I)]),
+    ("reference_contact", [re.compile(r"referensi|contact person|kontak referensi", re.I)]),
+    ("personal_data", [re.compile(r"susunan keluarga|data keluarga|nama ayah|nama ibu|nama suami|nama istri", re.I)]),
     ("company_history", [re.compile(r"pernah melamar.*perusahaan ini", re.I)]),
     ("current_employment", [re.compile(r"melamar.*perusahaan lain", re.I)]),
     ("reference_contact", [re.compile(r"teman|saudara|referensi|hubungan anda", re.I)]),
@@ -94,6 +140,66 @@ QUESTION_CATEGORY_PATTERNS: list[tuple[str, list[re.Pattern[str]]]] = [
     ("contract_status", [re.compile(r"terikat kontrak", re.I)]),
     ("part_time_work", [re.compile(r"part time|pekerjaan paruh waktu", re.I)]),
 ]
+
+CHECKBOX_CONTEXT_ALIASES: dict[str, list[str]] = {
+    "gender": ["jenis kelamin", "gender", "sex"],
+    "religion": ["agama", "religion"],
+    "maritalStatus": ["status perkawinan", "status pernikahan", "marital status"],
+    "vehicleOwnership": ["kendaraan", "vehicle"],
+    "drivingLicense": ["sim", "surat izin mengemudi", "driving license"],
+}
+
+CHECKBOX_OPTION_ALIASES: dict[str, list[str]] = {
+    "gender": ["laki laki", "pria", "wanita", "perempuan", "male", "female"],
+    "religion": ["islam", "kristen", "katolik", "hindu", "budha", "buddha", "konghucu", "protestan", "christian"],
+    "maritalStatus": ["belum menikah", "menikah", "kawin", "single", "married", "duda", "janda"],
+    "vehicleOwnership": ["motor", "mobil", "sepeda motor", "kendaraan pribadi", "vehicle"],
+    "drivingLicense": ["sim a", "sim b", "sim c", "driving license"],
+}
+
+SECTION_CONTEXT_PATTERNS: list[tuple[str, list[re.Pattern[str]]]] = [
+    ("education", [re.compile(r"pendidikan|education|sekolah|universitas|akademik", re.I)]),
+    ("work_experience", [re.compile(r"pengalaman kerja|riwayat kerja|pekerjaan|employment", re.I)]),
+    ("technical_skill", [re.compile(r"keahlian|keterampilan|bahasa|software|komputer|skill", re.I)]),
+    ("reference_contact", [re.compile(r"referensi|reference|contact person", re.I)]),
+    ("personal_data", [re.compile(r"keluarga|family", re.I)]),
+]
+
+SECTION_FIELD_LABELS = {
+    "nama",
+    "name",
+    "tahun",
+    "year",
+    "periode",
+    "period",
+    "dari",
+    "sampai",
+    "from",
+    "to",
+    "jurusan",
+    "major",
+    "tingkat",
+    "level",
+    "keterangan",
+    "description",
+    "institusi",
+    "institution",
+    "sekolah",
+    "universitas",
+    "perusahaan",
+    "company",
+    "jabatan",
+    "position",
+    "alamat",
+    "address",
+    "telepon",
+    "phone",
+    "hubungan",
+    "relationship",
+    "bahasa",
+    "language",
+    "software",
+}
 
 CATEGORY_ALIASES: dict[str, str] = {
     "availability": "availability",
@@ -113,6 +219,11 @@ SENSITIVE_KEYS = {
     "address",
     "phone",
     "email",
+    "gender",
+    "religion",
+    "maritalStatus",
+    "vehicleOwnership",
+    "drivingLicense",
     "relocation",
     "expectedSalary",
     "currentEmployment",
@@ -130,6 +241,8 @@ SENSITIVE_KEYS = {
     "reference_contact",
     "personal_data",
 }
+
+CHECKBOX_MARK_PATTERN = re.compile(r"[☐□☑]")
 
 QUESTION_HINTS = (
     "?",
@@ -214,6 +327,118 @@ def map_label(label: str) -> tuple[str, Confidence]:
     return "other", "low"
 
 
+def section_category_from_text(text: str) -> str | None:
+    normalized = normalize_text(text)
+    if not normalized:
+        return None
+
+    for category, patterns in SECTION_CONTEXT_PATTERNS:
+        if any(pattern.search(normalized) for pattern in patterns):
+            return category
+
+    return None
+
+
+def table_section_category(rows: Any, row_index: int) -> str | None:
+    lookback_rows = rows[max(0, row_index - 4) : row_index + 1]
+    context = " ".join(visible_text(cell.text) for row in lookback_rows for cell in row.cells)
+    return section_category_from_text(context)
+
+
+def is_section_field_label(label: str) -> bool:
+    normalized = normalize_text(split_label(label))
+    if normalized in SECTION_FIELD_LABELS:
+        return True
+
+    tokens = set(normalized.split())
+    return bool(tokens.intersection(SECTION_FIELD_LABELS))
+
+
+def is_probable_section_heading(label: str, row_context: str) -> bool:
+    text = visible_text(label)
+    normalized = normalize_text(text)
+    if not normalized or ":" in text or has_question_hint(text):
+        return False
+
+    if section_category_from_text(normalized) is None:
+        return False
+
+    alpha = "".join(character for character in text if character.isalpha())
+    is_upper_heading = bool(alpha) and alpha.upper() == alpha
+    return is_upper_heading
+
+
+def strip_checkbox_marks(value: str) -> str:
+    return visible_text(CHECKBOX_MARK_PATTERN.sub(" ", value))
+
+
+def checkbox_option_segments(label: str) -> list[tuple[int, str]]:
+    matches = list(CHECKBOX_MARK_PATTERN.finditer(label))
+    segments: list[tuple[int, str]] = []
+
+    for index, match in enumerate(matches):
+        start = match.end()
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(label)
+        option = visible_text(label[start:end])
+        segments.append((index, option))
+
+    return segments
+
+
+def checkbox_context_label(label: str, row_context: str | None = None) -> str:
+    before_first_mark = CHECKBOX_MARK_PATTERN.split(label, maxsplit=1)[0]
+    context = visible_text(before_first_mark)
+    if context:
+        return split_label(context)
+
+    if row_context:
+        clean_parts = []
+        for part in row_context.split(" | "):
+            if CHECKBOX_MARK_PATTERN.search(part):
+                continue
+            clean = visible_text(part)
+            if clean:
+                clean_parts.append(clean)
+        if clean_parts:
+            return clean_parts[-1]
+
+    return ""
+
+
+def map_checkbox(label: str, row_context: str | None = None) -> tuple[str, Confidence, str]:
+    context_label = checkbox_context_label(label, row_context)
+    option_text = " ".join(option for _, option in checkbox_option_segments(label))
+    combined = visible_text(f"{context_label} {option_text} {row_context or ''}")
+    normalized_context = normalize_text(context_label)
+    normalized_option = normalize_text(option_text)
+    normalized_combined = normalize_text(combined)
+
+    for category, aliases in CHECKBOX_CONTEXT_ALIASES.items():
+        if any(alias_matches(normalized_context, alias) for alias in aliases):
+            return category, "high", context_label
+
+    for category, aliases in CHECKBOX_OPTION_ALIASES.items():
+        if any(alias_matches(normalized_option, alias) for alias in aliases):
+            return category, "medium", context_label or option_text
+
+    context_category, context_confidence = map_label(context_label or row_context or label)
+    if context_category != "other":
+        return context_category, context_confidence, context_label
+
+    for category, aliases in CHECKBOX_CONTEXT_ALIASES.items():
+        if any(alias_matches(normalized_combined, alias) for alias in aliases):
+            return category, "medium", context_label
+
+    return "other", "low", context_label
+
+
+def checkbox_candidate_label(label: str, option: str, context_label: str) -> str:
+    option_text = strip_checkbox_marks(option)
+    if context_label and option_text and normalize_text(option_text) not in normalize_text(context_label):
+        return f"{context_label}: {option_text}"
+    return strip_checkbox_marks(label)
+
+
 def candidate_id(location: DocumentLocation, strategy: DetectionStrategy) -> str:
     parts = [location.blockType, str(location.blockIndex), strategy]
     if location.rowIndex is not None:
@@ -222,6 +447,8 @@ def candidate_id(location: DocumentLocation, strategy: DetectionStrategy) -> str
         parts.append(f"c{location.cellIndex}")
     if location.paragraphIndex is not None:
         parts.append(f"p{location.paragraphIndex}")
+    if location.checkboxIndex is not None:
+        parts.append(f"cb{location.checkboxIndex}")
     return "-".join(parts)
 
 
@@ -232,7 +459,7 @@ def make_candidate(
     target: AnswerTarget,
     strategy: DetectionStrategy,
 ) -> FieldCandidate:
-    normalized = normalize_text(split_label(label))
+    normalized = normalize_text(label if strategy == "checkbox_group" else split_label(label))
     if category == "other" and strategy not in ("paragraph_after_colon", "checkbox_group"):
         confidence = "low"
     return FieldCandidate(
@@ -266,9 +493,14 @@ def iter_table_candidates(document: Any) -> Iterable[FieldCandidate]:
 
         for row_index, row in enumerate(rows):
             cells = row.cells
+            row_context = " | ".join(visible_text(row_cell.text) for row_cell in cells if visible_text(row_cell.text))
+            section_category = table_section_category(rows, row_index)
             for cell_index, cell in enumerate(cells):
                 label = visible_text(cell.text)
                 if not label:
+                    continue
+
+                if is_probable_section_heading(label, row_context):
                     continue
 
                 category, confidence = map_label(label)
@@ -283,10 +515,21 @@ def iter_table_candidates(document: Any) -> Iterable[FieldCandidate]:
                         category = "birthDate"
                         confidence = "medium"
 
-                if any(mark in label for mark in ("☐", "□")):
-                    location = DocumentLocation("table", table_index, row_index, cell_index)
-                    target = AnswerTarget(location, "checkbox")
-                    yield make_candidate(label, category, confidence, target, "checkbox_group")
+                if category == "other" and section_category and is_section_field_label(label):
+                    category = section_category
+                    confidence = "medium"
+
+                if CHECKBOX_MARK_PATTERN.search(label):
+                    checkbox_category, checkbox_confidence, context_label = map_checkbox(label, row_context)
+                    segments = checkbox_option_segments(label)
+                    if not segments:
+                        segments = [(0, strip_checkbox_marks(label))]
+
+                    for checkbox_index, option in segments:
+                        option_label = checkbox_candidate_label(label, option, context_label)
+                        location = DocumentLocation("table", table_index, row_index, cell_index, checkboxIndex=checkbox_index)
+                        target = AnswerTarget(location, "checkbox")
+                        yield make_candidate(option_label, checkbox_category, checkbox_confidence, target, "checkbox_group")
                     continue
 
                 next_cell_index = cell_index + 1
@@ -318,10 +561,22 @@ def iter_paragraph_candidates(document: Any) -> Iterable[FieldCandidate]:
 
         category, confidence = map_label(label)
 
-        if any(mark in label for mark in ("☐", "□")):
-            location = DocumentLocation("paragraph", paragraph_index, paragraphIndex=paragraph_index)
-            target = AnswerTarget(location, "checkbox")
-            yield make_candidate(label, category, confidence, target, "checkbox_group")
+        if CHECKBOX_MARK_PATTERN.search(label):
+            checkbox_category, checkbox_confidence, context_label = map_checkbox(label)
+            segments = checkbox_option_segments(label)
+            if not segments:
+                segments = [(0, strip_checkbox_marks(label))]
+
+            for checkbox_index, option in segments:
+                option_label = checkbox_candidate_label(label, option, context_label)
+                location = DocumentLocation(
+                    "paragraph",
+                    paragraph_index,
+                    paragraphIndex=paragraph_index,
+                    checkboxIndex=checkbox_index,
+                )
+                target = AnswerTarget(location, "checkbox")
+                yield make_candidate(option_label, checkbox_category, checkbox_confidence, target, "checkbox_group")
             continue
 
         if label.endswith(":"):
@@ -376,6 +631,8 @@ def dedupe_candidates(candidates: Iterable[FieldCandidate]) -> list[FieldCandida
                 location.blockType,
                 str(location.blockIndex),
                 str(location.rowIndex),
+                str(location.cellIndex),
+                str(location.checkboxIndex),
                 candidate.detectionStrategy,
                 candidate.answerTarget.mode,
             ]
@@ -412,15 +669,28 @@ def set_cell_text(cell: Any, text: str) -> None:
         cell.text = text
 
 
+def check_checkbox_text(text: str, checkbox_index: int | None) -> str:
+    target_index = checkbox_index if checkbox_index is not None else 0
+    current_index = -1
+
+    def replace_mark(match: re.Match[str]) -> str:
+        nonlocal current_index
+        current_index += 1
+        return "☑" if current_index == target_index else match.group(0)
+
+    return CHECKBOX_MARK_PATTERN.sub(replace_mark, text)
+
+
 def fill_target(document: Any, target: dict[str, Any], answer: str) -> None:
     location = target["location"]
     mode = target["mode"]
     block_type = location["blockType"]
+    checkbox_index = location.get("checkboxIndex")
 
     if block_type == "table":
         cell = document.tables[location["blockIndex"]].rows[location["rowIndex"]].cells[location["cellIndex"]]
         if mode == "checkbox":
-            cell.text = cell.text.replace("☐", "☑", 1).replace("□", "☑", 1)
+            cell.text = check_checkbox_text(cell.text, checkbox_index)
         else:
             set_cell_text(cell, answer)
         return
@@ -431,7 +701,7 @@ def fill_target(document: Any, target: dict[str, Any], answer: str) -> None:
         separator = " " if prefix.endswith(":") else ": "
         set_paragraph_text(paragraph, f"{prefix}{separator}{answer}".strip())
     elif mode == "checkbox":
-        set_paragraph_text(paragraph, paragraph.text.replace("☐", "☑", 1).replace("□", "☑", 1))
+        set_paragraph_text(paragraph, check_checkbox_text(paragraph.text, checkbox_index))
     else:
         set_paragraph_text(paragraph, answer)
 

@@ -14,6 +14,7 @@ type DocumentLocation = {
   rowIndex?: number | null;
   cellIndex?: number | null;
   paragraphIndex?: number | null;
+  checkboxIndex?: number | null;
 };
 
 type SmartAnswerTarget = {
@@ -58,6 +59,11 @@ const mappingOptions = [
   ["fullName", "Full name"],
   ["birthPlace", "Birth place"],
   ["birthDate", "Birth date"],
+  ["gender", "Gender"],
+  ["religion", "Religion"],
+  ["maritalStatus", "Marital status"],
+  ["vehicleOwnership", "Vehicle ownership"],
+  ["drivingLicense", "Driving license"],
   ["idNumber", "ID number"],
   ["addressKtp", "KTP address"],
   ["addressDomicile", "Domicile address"],
@@ -125,11 +131,12 @@ function statusClassName(field: EditableField) {
 
 function formatLocation(target: SmartAnswerTarget) {
   const { location } = target;
+  const checkbox = location.checkboxIndex === undefined || location.checkboxIndex === null ? "" : `, checkbox ${location.checkboxIndex + 1}`;
   if (location.blockType === "table") {
-    return `Table ${location.blockIndex + 1}, row ${(location.rowIndex ?? 0) + 1}, cell ${(location.cellIndex ?? 0) + 1}`;
+    return `Table ${location.blockIndex + 1}, row ${(location.rowIndex ?? 0) + 1}, cell ${(location.cellIndex ?? 0) + 1}${checkbox}`;
   }
 
-  return `Paragraph ${(location.paragraphIndex ?? location.blockIndex) + 1}`;
+  return `Paragraph ${(location.paragraphIndex ?? location.blockIndex) + 1}${checkbox}`;
 }
 
 function buildMappings(fields: EditableField[]) {
@@ -150,6 +157,11 @@ function answerBankCategory(category: string) {
       "fullName",
       "birthPlace",
       "birthDate",
+      "gender",
+      "religion",
+      "maritalStatus",
+      "vehicleOwnership",
+      "drivingLicense",
       "idNumber",
       "addressKtp",
       "addressDomicile",

@@ -83,7 +83,8 @@ const smartDocumentLocationSchema = z.object({
   blockIndex: z.number().int().nonnegative(),
   rowIndex: z.number().int().nonnegative().nullable().optional(),
   cellIndex: z.number().int().nonnegative().nullable().optional(),
-  paragraphIndex: z.number().int().nonnegative().nullable().optional()
+  paragraphIndex: z.number().int().nonnegative().nullable().optional(),
+  checkboxIndex: z.number().int().nonnegative().nullable().optional()
 });
 
 const smartAnswerTargetSchema = z.object({

@@ -23,6 +23,41 @@ def build_target_form(path: Path) -> None:
     personal.cell(3, 0).text = "Alamat KTP"
     personal.cell(4, 0).text = "Kapan mulai bekerja?"
 
+    checkboxes = document.add_table(rows=5, cols=3)
+    checkboxes.cell(0, 0).text = "Jenis Kelamin"
+    checkboxes.cell(0, 1).text = "□ Laki-laki"
+    checkboxes.cell(0, 2).text = "□ Perempuan"
+    checkboxes.cell(1, 0).text = "Agama"
+    checkboxes.cell(1, 1).text = "□ Islam"
+    checkboxes.cell(1, 2).text = "□ Kristen"
+    checkboxes.cell(2, 0).text = "Status Pernikahan"
+    checkboxes.cell(2, 1).text = "□ Belum menikah"
+    checkboxes.cell(2, 2).text = "□ Menikah"
+    checkboxes.cell(3, 0).text = "Kendaraan"
+    checkboxes.cell(3, 1).text = "□ Motor"
+    checkboxes.cell(3, 2).text = "□ Mobil"
+    checkboxes.cell(4, 0).text = "SIM"
+    checkboxes.cell(4, 1).text = "□ SIM A"
+    checkboxes.cell(4, 2).text = "□ SIM C"
+
+    education = document.add_table(rows=3, cols=2)
+    education.cell(0, 0).text = "RIWAYAT PENDIDIKAN"
+    education.cell(1, 0).text = "Nama"
+    education.cell(2, 0).text = "Tahun"
+
+    work = document.add_table(rows=3, cols=2)
+    work.cell(0, 0).text = "PENGALAMAN KERJA"
+    work.cell(1, 0).text = "Perusahaan"
+    work.cell(2, 0).text = "Jabatan"
+
+    skills = document.add_table(rows=2, cols=2)
+    skills.cell(0, 0).text = "BAHASA DAN SOFTWARE"
+    skills.cell(1, 0).text = "Software"
+
+    references = document.add_table(rows=2, cols=2)
+    references.cell(0, 0).text = "REFERENSI"
+    references.cell(1, 0).text = "Nama"
+
     questions = document.add_table(rows=4, cols=2)
     questions.cell(0, 0).text = "Bersedia ditempatkan di luar kota?"
     questions.cell(1, 0).text = "Apakah pernah berurusan dengan polisi?"
@@ -48,11 +83,24 @@ def main() -> int:
         assert "fullName" in categories
         assert "email" in categories
         assert "phone" in categories
+        assert "gender" in categories
+        assert "religion" in categories
+        assert "maritalStatus" in categories
+        assert "vehicleOwnership" in categories
+        assert "drivingLicense" in categories
+        assert "education" in categories
+        assert "work_experience" in categories
+        assert "technical_skill" in categories
+        assert "reference_contact" in categories
         assert "availability" in categories
         assert "relocation" in categories
         assert "legal_history" in categories
         assert "health_history" in categories
         assert len(candidates) >= 8
+        assert any(candidate["category"] == "education" and candidate["labelText"] == "Nama" for candidate in candidates)
+        assert any(candidate["category"] == "work_experience" and candidate["labelText"] == "Jabatan" for candidate in candidates)
+        assert any(candidate["category"] == "technical_skill" and candidate["labelText"] == "Software" for candidate in candidates)
+        assert any(candidate["category"] == "reference_contact" and candidate["labelText"] == "Nama" for candidate in candidates)
 
         mappings = []
         answers = {
@@ -62,6 +110,13 @@ def main() -> int:
             "availability": "Dapat mulai setelah proses administrasi selesai.",
             "relocation": "Bersedia dipertimbangkan setelah menyepakati kondisi kerja.",
         }
+        selected_checkbox_options = {
+            "gender": "laki laki",
+            "religion": "islam",
+            "maritalStatus": "belum menikah",
+            "vehicleOwnership": "motor",
+            "drivingLicense": "sim c",
+        }
 
         for candidate in candidates:
             answer = answers.get(candidate["category"])
@@ -70,6 +125,20 @@ def main() -> int:
                     {
                         "id": candidate["id"],
                         "answer": answer,
+                        "approved": True,
+                        "skipped": False,
+                        "answerTarget": candidate["answerTarget"],
+                    }
+                )
+                continue
+
+            selected_option = selected_checkbox_options.get(candidate["category"])
+            normalized_label = candidate["normalizedLabel"].replace("-", " ")
+            if selected_option and selected_option in normalized_label:
+                mappings.append(
+                    {
+                        "id": candidate["id"],
+                        "answer": "selected",
                         "approved": True,
                         "skipped": False,
                         "answerTarget": candidate["answerTarget"],
@@ -85,6 +154,12 @@ def main() -> int:
         assert "Noah Isme" in table_text
         assert "noah@example.com" in table_text
         assert "08123456789" in table_text
+        assert "☑ Laki-laki" in table_text
+        assert "☑ Islam" in table_text
+        assert "☑ Belum menikah" in table_text
+        assert "☑ Motor" in table_text
+        assert "☑ SIM C" in table_text
+        assert "□ Perempuan" in table_text
 
     print("Smart DOCX smoke test passed.")
     return 0
