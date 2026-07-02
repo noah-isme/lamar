@@ -18,6 +18,32 @@ export type UpdateTemplateDocumentInput = {
   placeholders?: unknown;
 };
 
+type SerializedTemplateDocument = {
+  id: string;
+  fileName: string;
+  mode: TemplateDocumentMode;
+  detectedFields: unknown | null;
+  mappings: unknown | null;
+  placeholders: unknown | null;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
+type TemplateDocumentRow = {
+  id: string;
+  fileName: string;
+  mode: string;
+  detectedFieldsJson: string | null;
+  mappingsJson: string | null;
+  placeholdersJson: string | null;
+  createdAt: Date | string;
+  updatedAt: Date | string;
+};
+
+type TemplateDocumentFileRow = TemplateDocumentRow & {
+  originalDocx: Uint8Array;
+};
+
 function stringifyJson(value: unknown | undefined) {
   return value === undefined ? undefined : JSON.stringify(value);
 }
@@ -30,7 +56,11 @@ function parseJson<T>(value: string | null): T | null {
   return JSON.parse(value) as T;
 }
 
-function serialize(document: Awaited<ReturnType<typeof prisma.templateDocument.findFirstOrThrow>>) {
+function parseDate(value: Date | string): Date {
+  return value instanceof Date ? value : new Date(value);
+}
+
+function serialize(document: TemplateDocumentRow): SerializedTemplateDocument {
   return {
     id: document.id,
     fileName: document.fileName,
@@ -38,8 +68,8 @@ function serialize(document: Awaited<ReturnType<typeof prisma.templateDocument.f
     detectedFields: parseJson<unknown>(document.detectedFieldsJson),
     mappings: parseJson<unknown>(document.mappingsJson),
     placeholders: parseJson<unknown>(document.placeholdersJson),
-    createdAt: document.createdAt,
-    updatedAt: document.updatedAt
+    createdAt: parseDate(document.createdAt),
+    updatedAt: parseDate(document.updatedAt)
   };
 }
 
@@ -64,14 +94,12 @@ export async function createTemplateDocument(input: CreateTemplateDocumentInput)
 export async function listTemplateDocuments() {
   await ensureDefaultProfile();
 
-  const documents = await prisma.templateDocument.findMany({
-    where: {
-      profileId: DEFAULT_PROFILE_ID
-    },
-    orderBy: {
-      updatedAt: "desc"
-    }
-  });
+  const documents = await prisma.$queryRaw<TemplateDocumentRow[]>`
+    SELECT id, fileName, mode, detectedFieldsJson, mappingsJson, placeholdersJson, createdAt, updatedAt
+    FROM TemplateDocument
+    WHERE profileId = ${DEFAULT_PROFILE_ID} AND archivedAt IS NULL
+    ORDER BY updatedAt DESC
+  `;
 
   return documents.map(serialize);
 }
@@ -79,12 +107,16 @@ export async function listTemplateDocuments() {
 export async function getTemplateDocument(id: string) {
   await ensureDefaultProfile();
 
-  const document = await prisma.templateDocument.findFirstOrThrow({
-    where: {
-      id,
-      profileId: DEFAULT_PROFILE_ID
-    }
-  });
+  const [document] = await prisma.$queryRaw<TemplateDocumentRow[]>`
+    SELECT id, fileName, mode, detectedFieldsJson, mappingsJson, placeholdersJson, createdAt, updatedAt
+    FROM TemplateDocument
+    WHERE id = ${id} AND profileId = ${DEFAULT_PROFILE_ID} AND archivedAt IS NULL
+    LIMIT 1
+  `;
+
+  if (!document) {
+    throw new Error("Template session not found.");
+  }
 
   return serialize(document);
 }
@@ -92,20 +124,31 @@ export async function getTemplateDocument(id: string) {
 export async function getTemplateDocumentFile(id: string) {
   await ensureDefaultProfile();
 
-  return prisma.templateDocument.findFirstOrThrow({
-    where: {
-      id,
-      profileId: DEFAULT_PROFILE_ID
-    }
-  });
+  const [document] = await prisma.$queryRaw<TemplateDocumentFileRow[]>`
+    SELECT id, fileName, mode, originalDocx, detectedFieldsJson, mappingsJson, placeholdersJson, createdAt, updatedAt
+    FROM TemplateDocument
+    WHERE id = ${id} AND profileId = ${DEFAULT_PROFILE_ID} AND archivedAt IS NULL
+    LIMIT 1
+  `;
+
+  if (!document) {
+    throw new Error("Template session not found.");
+  }
+
+  return {
+    ...document,
+    originalDocx: Buffer.from(document.originalDocx)
+  };
 }
 
 export async function updateTemplateDocument(id: string, input: UpdateTemplateDocumentInput) {
   await ensureDefaultProfile();
 
+  const existing = await getTemplateDocument(id);
+
   const document = await prisma.templateDocument.update({
     where: {
-      id
+      id: existing.id
     },
     data: {
       detectedFieldsJson: stringifyJson(input.detectedFields),
@@ -120,9 +163,13 @@ export async function updateTemplateDocument(id: string, input: UpdateTemplateDo
 export async function deleteTemplateDocument(id: string) {
   await ensureDefaultProfile();
 
-  await prisma.templateDocument.delete({
-    where: {
-      id
-    }
-  });
+  const result = await prisma.$executeRaw`
+    UPDATE TemplateDocument
+    SET archivedAt = ${new Date()}, updatedAt = ${new Date()}
+    WHERE id = ${id} AND profileId = ${DEFAULT_PROFILE_ID} AND archivedAt IS NULL
+  `;
+
+  if (result === 0) {
+    throw new Error("Template session not found.");
+  }
 }

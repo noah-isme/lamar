@@ -5,6 +5,10 @@ import { detectPlaceholders } from "./placeholders";
 export function fillDocxTemplate(input: Uint8Array, values: Record<string, string>): Uint8Array {
   const zip = new PizZip(input);
   const document = new Docxtemplater(zip, {
+    delimiters: {
+      start: "{{",
+      end: "}}"
+    },
     paragraphLoop: true,
     linebreaks: true
   });

@@ -9,7 +9,7 @@ export default function TemplatesPage() {
     <div className="space-y-5">
       <div>
         <h1 className="text-2xl font-semibold text-slate-950">Templates</h1>
-        <p className="mt-1 text-sm text-slate-600">Placeholder-based DOCX filling.</p>
+        <p className="mt-1 text-sm text-slate-600">Review, save, and fill DOCX templates with smart detection or placeholders.</p>
       </div>
 
       <section className="rounded-lg border border-slate-200 bg-white p-4">

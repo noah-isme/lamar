@@ -1,6 +1,7 @@
 "use client";
 
-import { Check, Download, FileDown, FileSearch, Save, SkipForward, Upload } from "lucide-react";
+import { AlertTriangle, Check, Download, FileDown, FileSearch, Save, SkipForward, Trash2, Upload } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { ConfidenceBadge } from "@/components/status-badge";
 
@@ -206,6 +207,7 @@ function downloadBlob(blob: Blob, fileName: string) {
 export function SmartFieldDetection() {
   const [file, setFile] = useState<File | null>(null);
   const [templateId, setTemplateId] = useState<string | null>(null);
+  const [sessionFileName, setSessionFileName] = useState("");
   const [sessions, setSessions] = useState<TemplateSession[]>([]);
   const [fields, setFields] = useState<EditableField[]>([]);
   const [contextCount, setContextCount] = useState(0);
@@ -218,6 +220,18 @@ export function SmartFieldDetection() {
   const [lastDocx, setLastDocx] = useState<{ blob: Blob; fileName: string } | null>(null);
 
   const approvedCount = useMemo(() => buildMappings(fields).length, [fields]);
+  const reviewSummary = useMemo(() => {
+    const activeFields = fields.filter((field) => !field.skipped);
+    return {
+      approvedLowConfidence: activeFields.filter((field) => field.approved && field.confidence === "low").length,
+      approvedSensitive: activeFields.filter((field) => field.approved && field.isSensitive).length,
+      pendingLowConfidence: activeFields.filter((field) => !field.approved && field.confidence === "low").length,
+      pendingSensitive: activeFields.filter((field) => !field.approved && field.isSensitive).length,
+      pendingUnmapped: activeFields.filter((field) => !field.approved && field.category === "other").length,
+      emptyAnswers: activeFields.filter((field) => !field.answer.trim()).length
+    };
+  }, [fields]);
+  const hasReviewWarnings = Object.values(reviewSummary).some((count) => count > 0);
   const smartSessions = sessions.filter((session) => session.mode === "smart");
 
   useEffect(() => {
@@ -239,11 +253,44 @@ export function SmartFieldDetection() {
   function restoreSession(session: TemplateSession) {
     setTemplateId(session.id);
     setFile(null);
+    setSessionFileName(session.fileName);
     setFields(hydrateFields(session.detectedFields, session.mappings));
     setContextCount(0);
     setLastDocx(null);
     setNotice(`Loaded saved session for ${session.fileName}.`);
     setError(null);
+  }
+
+  async function archiveSession(session: TemplateSession) {
+    if (!window.confirm(`Archive the saved session for ${session.fileName}?`)) {
+      return;
+    }
+
+    setError(null);
+    setNotice(null);
+
+    try {
+      const response = await fetch(`/api/templates/${session.id}`, {
+        method: "DELETE"
+      });
+
+      if (!response.ok) {
+        const payload = (await response.json()) as { error?: string };
+        throw new Error(payload.error ?? "Failed to archive template session.");
+      }
+
+      if (templateId === session.id) {
+        setTemplateId(null);
+        setSessionFileName("");
+        setFields([]);
+        setLastDocx(null);
+      }
+
+      await loadSessions();
+      setNotice(`Archived ${session.fileName}.`);
+    } catch (archiveError) {
+      setError(archiveError instanceof Error ? archiveError.message : "Failed to archive template session.");
+    }
   }
 
   async function saveProgress() {
@@ -317,6 +364,7 @@ export function SmartFieldDetection() {
       }
 
       setTemplateId(payload.templateId ?? null);
+      setSessionFileName(file.name);
       setContextCount(payload.contextCount ?? 0);
       setFields(
         (payload.candidates ?? []).map((candidate) => {
@@ -352,6 +400,18 @@ export function SmartFieldDetection() {
       return;
     }
 
+    const approvedRiskCount = fields.filter(
+      (field) => field.approved && !field.skipped && field.answer.trim() && (field.isSensitive || field.confidence === "low")
+    ).length;
+    if (
+      approvedRiskCount > 0 &&
+      !window.confirm(
+        `${approvedRiskCount} approved field(s) are sensitive or low confidence. Confirm that you reviewed them before generating the DOCX.`
+      )
+    ) {
+      return;
+    }
+
     setError(null);
     setIsFilling(true);
 
@@ -375,7 +435,7 @@ export function SmartFieldDetection() {
       }
 
       const blob = await response.blob();
-      const outputName = (file?.name ?? "smart-template.docx").replace(/\.docx$/i, "-filled.docx");
+      const outputName = ((file?.name ?? sessionFileName) || "smart-template.docx").replace(/\.docx$/i, "-filled.docx");
       setLastDocx({ blob, fileName: outputName });
       downloadBlob(blob, outputName);
       await loadSessions();
@@ -470,6 +530,7 @@ export function SmartFieldDetection() {
               onChange={(event) => {
                 setFile(event.target.files?.[0] ?? null);
                 setTemplateId(null);
+                setSessionFileName(event.target.files?.[0]?.name ?? "");
                 setFields([]);
                 setLastDocx(null);
                 setError(null);
@@ -520,21 +581,36 @@ export function SmartFieldDetection() {
         <div className="flex flex-wrap gap-2 rounded-md border border-slate-200 bg-slate-50 p-3">
           <span className="py-1 text-xs font-medium uppercase tracking-wide text-slate-500">Saved sessions</span>
           {smartSessions.slice(0, 5).map((session) => (
-            <button
-              key={session.id}
-              type="button"
-              onClick={() => restoreSession(session)}
-              className="rounded-md border border-slate-300 bg-white px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
-            >
-              {session.fileName}
-            </button>
+            <div key={session.id} className="inline-flex overflow-hidden rounded-md border border-slate-300 bg-white">
+              <button
+                type="button"
+                onClick={() => restoreSession(session)}
+                className="px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+              >
+                {session.fileName}
+              </button>
+              <Link
+                href={`/templates/${session.id}`}
+                className="border-l border-slate-200 px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100"
+              >
+                Open
+              </Link>
+              <button
+                type="button"
+                onClick={() => void archiveSession(session)}
+                className="border-l border-slate-200 px-2 py-1 text-xs font-medium text-rose-700 hover:bg-rose-50"
+                aria-label={`Archive ${session.fileName}`}
+              >
+                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
           ))}
         </div>
       ) : null}
 
       {file || templateId ? (
         <p className="text-xs text-slate-500">
-          Selected: <span className="font-medium text-slate-700">{file?.name ?? "saved template session"}</span>
+          Selected: <span className="font-medium text-slate-700">{(file?.name ?? sessionFileName) || "saved template session"}</span>
           {templateId ? ` · Session: ${templateId}` : ""}
           {contextCount > 0 ? ` · Context sources: ${contextCount}` : ""}
         </p>
@@ -553,6 +629,47 @@ export function SmartFieldDetection() {
         <p className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600">
           No detected fields yet. Run analysis to preview fillable labels.
         </p>
+      ) : null}
+
+      {fields.length > 0 && hasReviewWarnings ? (
+        <div className="flex gap-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-3 text-sm text-amber-800">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <div>
+            <p className="font-medium">Review warnings before fill</p>
+            <div className="mt-1 flex flex-wrap gap-2 text-xs">
+              {reviewSummary.approvedSensitive > 0 ? (
+                <span className="rounded-full border border-amber-300 bg-white px-2 py-0.5">
+                  {reviewSummary.approvedSensitive} approved sensitive
+                </span>
+              ) : null}
+              {reviewSummary.approvedLowConfidence > 0 ? (
+                <span className="rounded-full border border-amber-300 bg-white px-2 py-0.5">
+                  {reviewSummary.approvedLowConfidence} approved low confidence
+                </span>
+              ) : null}
+              {reviewSummary.pendingSensitive > 0 ? (
+                <span className="rounded-full border border-amber-300 bg-white px-2 py-0.5">
+                  {reviewSummary.pendingSensitive} sensitive pending
+                </span>
+              ) : null}
+              {reviewSummary.pendingLowConfidence > 0 ? (
+                <span className="rounded-full border border-amber-300 bg-white px-2 py-0.5">
+                  {reviewSummary.pendingLowConfidence} low confidence pending
+                </span>
+              ) : null}
+              {reviewSummary.pendingUnmapped > 0 ? (
+                <span className="rounded-full border border-amber-300 bg-white px-2 py-0.5">
+                  {reviewSummary.pendingUnmapped} unmapped
+                </span>
+              ) : null}
+              {reviewSummary.emptyAnswers > 0 ? (
+                <span className="rounded-full border border-amber-300 bg-white px-2 py-0.5">
+                  {reviewSummary.emptyAnswers} empty answer
+                </span>
+              ) : null}
+            </div>
+          </div>
+        </div>
       ) : null}
 
       {fields.length > 0 ? (

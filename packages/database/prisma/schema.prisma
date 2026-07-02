@@ -122,6 +122,7 @@ model TemplateDocument {
   detectedFieldsJson String?
   mappingsJson       String?
   placeholdersJson   String?
+  archivedAt         DateTime?
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
   profile            Profile  @relation(fields: [profileId], references: [id], onDelete: Cascade)
