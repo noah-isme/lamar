@@ -219,9 +219,14 @@ export function PlaceholderTemplateFiller() {
 
       const outputName = (fileName || file?.name || "template.docx").replace(/\.docx$/i, "-filled.docx");
       const blob = await response.blob();
+      const filledCount = response.headers.get("X-Lamar-Filled-Count");
       setLastDocx({ blob, fileName: outputName });
       downloadBlob(blob, outputName);
-      setNotice("Filled DOCX generated. You can export it to PDF if LibreOffice is available.");
+      setNotice(
+        filledCount
+          ? `Filled DOCX generated with ${filledCount} placeholder value(s). You can export it to PDF if LibreOffice is available.`
+          : "Filled DOCX generated. You can export it to PDF if LibreOffice is available."
+      );
       await loadSessions();
     } catch (fillError) {
       setError(fillError instanceof Error ? fillError.message : "Failed to fill placeholders.");

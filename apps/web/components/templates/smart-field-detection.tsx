@@ -139,16 +139,18 @@ function formatLocation(target: SmartAnswerTarget) {
   return `Paragraph ${(location.paragraphIndex ?? location.blockIndex) + 1}${checkbox}`;
 }
 
-function buildMappings(fields: EditableField[]) {
-  return fields
-    .filter((field) => field.approved && !field.skipped && field.answer.trim())
-    .map((field) => ({
-      id: field.id,
-      answer: field.answer,
-      approved: field.approved,
-      skipped: field.skipped,
-      answerTarget: field.answerTarget
-    }));
+function buildSessionMappings(fields: EditableField[]) {
+  return fields.map((field) => ({
+    id: field.id,
+    answer: field.answer,
+    approved: field.approved,
+    skipped: field.skipped,
+    answerTarget: field.answerTarget
+  }));
+}
+
+function buildApprovedMappings(fields: EditableField[]) {
+  return buildSessionMappings(fields).filter((mapping) => mapping.approved && !mapping.skipped && mapping.answer.trim());
 }
 
 function answerBankCategory(category: string) {
@@ -231,7 +233,7 @@ export function SmartFieldDetection() {
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [lastDocx, setLastDocx] = useState<{ blob: Blob; fileName: string } | null>(null);
 
-  const approvedCount = useMemo(() => buildMappings(fields).length, [fields]);
+  const approvedCount = useMemo(() => buildApprovedMappings(fields).length, [fields]);
   const reviewSummary = useMemo(() => {
     const activeFields = fields.filter((field) => !field.skipped);
     return {
@@ -323,13 +325,7 @@ export function SmartFieldDetection() {
         },
         body: JSON.stringify({
           detectedFields: fields,
-          mappings: fields.map((field) => ({
-            id: field.id,
-            answer: field.answer,
-            approved: field.approved,
-            skipped: field.skipped,
-            answerTarget: field.answerTarget
-          }))
+          mappings: buildSessionMappings(fields)
         })
       });
 
@@ -406,8 +402,9 @@ export function SmartFieldDetection() {
       return;
     }
 
-    const mappings = buildMappings(fields);
-    if (mappings.length === 0) {
+    const mappings = buildSessionMappings(fields);
+    const approvedMappings = buildApprovedMappings(fields);
+    if (approvedMappings.length === 0) {
       setError("Approve at least one field with an answer before filling.");
       return;
     }
@@ -448,10 +445,15 @@ export function SmartFieldDetection() {
 
       const blob = await response.blob();
       const outputName = ((file?.name ?? sessionFileName) || "smart-template.docx").replace(/\.docx$/i, "-filled.docx");
+      const filledCount = response.headers.get("X-Lamar-Filled-Count");
       setLastDocx({ blob, fileName: outputName });
       downloadBlob(blob, outputName);
       await loadSessions();
-      setNotice("Filled DOCX generated. You can export it to PDF if LibreOffice is available.");
+      setNotice(
+        filledCount
+          ? `Filled DOCX generated with ${filledCount} field(s). You can export it to PDF if LibreOffice is available.`
+          : "Filled DOCX generated. You can export it to PDF if LibreOffice is available."
+      );
     } catch (fillError) {
       setError(fillError instanceof Error ? fillError.message : "Failed to fill DOCX fields.");
     } finally {

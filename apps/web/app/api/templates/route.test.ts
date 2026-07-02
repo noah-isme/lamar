@@ -308,6 +308,24 @@ describe("template APIs", () => {
           detectionStrategy: "same_row_next_empty_cell",
           confidence: "high",
           isSensitive: false
+        },
+        {
+          id: `${testToken}-sensitive-field`,
+          labelText: "No KTP",
+          normalizedLabel: "no ktp",
+          category: "idNumber",
+          answerTarget: {
+            location: {
+              blockType: "table",
+              blockIndex: 0,
+              rowIndex: 1,
+              cellIndex: 1
+            },
+            mode: "replace"
+          },
+          detectionStrategy: "same_row_next_empty_cell",
+          confidence: "low",
+          isSensitive: true
         }
       ]
     });
@@ -331,7 +349,7 @@ describe("template APIs", () => {
         id: detected.templateId
       }
     });
-    expect(JSON.parse(persisted.detectedFieldsJson ?? "[]")).toHaveLength(1);
+    expect(JSON.parse(persisted.detectedFieldsJson ?? "[]")).toHaveLength(2);
 
     const mappings = [
       {
@@ -340,6 +358,13 @@ describe("template APIs", () => {
         approved: true,
         skipped: false,
         answerTarget: detected.candidates[0].answerTarget
+      },
+      {
+        id: `${testToken}-sensitive-field`,
+        answer: `${testToken} sensitive unapproved answer`,
+        approved: false,
+        skipped: false,
+        answerTarget: detected.candidates[1].answerTarget
       }
     ];
     const fillForm = new FormData();
@@ -350,6 +375,12 @@ describe("template APIs", () => {
 
     expect(fillResponse.status).toBe(200);
     expect(fillResponse.headers.get("X-Lamar-Filled-Count")).toBe("1");
+    const workerMappings = smartDocxMocks.fillSmartDocxBytes.mock.calls[0]?.[2];
+    expect(workerMappings).toHaveLength(1);
+    expect(workerMappings[0]).toMatchObject({
+      id: `${testToken}-smart-field`,
+      approved: true
+    });
     expect(smartDocxMocks.fillSmartDocxBytes).toHaveBeenCalledWith(
       `${testToken}-smart.docx`,
       expect.any(Uint8Array),
@@ -366,7 +397,13 @@ describe("template APIs", () => {
         id: detected.templateId
       }
     });
-    expect(JSON.parse(updated.mappingsJson ?? "[]")[0].approved).toBe(true);
+    const updatedMappings = JSON.parse(updated.mappingsJson ?? "[]");
+    expect(updatedMappings).toHaveLength(2);
+    expect(updatedMappings[0].approved).toBe(true);
+    expect(updatedMappings[1]).toMatchObject({
+      id: `${testToken}-sensitive-field`,
+      approved: false
+    });
   });
 
   it("detects and fills placeholder template sessions", async () => {
@@ -395,6 +432,7 @@ describe("template APIs", () => {
     const outputText = await extractDocxText(outputBytes);
 
     expect(fillResponse.status).toBe(200);
+    expect(fillResponse.headers.get("X-Lamar-Filled-Count")).toBe("2");
     expect(outputText).toContain(`${testToken} Placeholder Name`);
     expect(outputText).toContain("Available after administrative process.");
 

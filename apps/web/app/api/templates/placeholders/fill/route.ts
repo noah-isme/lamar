@@ -22,6 +22,7 @@ export async function POST(request: Request) {
     const values = placeholderValuesSchema.parse(JSON.parse(rawValues));
     const template = await getTemplateDocumentFile(templateId);
     const output = fillDocxTemplate(new Uint8Array(template.originalDocx), values);
+    const filledCount = Object.values(values).filter((value) => value.trim()).length;
     await updateTemplateDocument(templateId, {
       mappings: values
     });
@@ -31,7 +32,8 @@ export async function POST(request: Request) {
     return new NextResponse(responseBody, {
       headers: {
         "Content-Type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        "Content-Disposition": `attachment; filename="${outputName}"`
+        "Content-Disposition": `attachment; filename="${outputName}"`,
+        "X-Lamar-Filled-Count": filledCount.toString()
       }
     });
   } catch (error) {
