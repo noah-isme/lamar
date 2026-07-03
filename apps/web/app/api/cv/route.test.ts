@@ -351,6 +351,74 @@ describe("CV extraction and merge APIs", () => {
     expect(listedDocument.duplicateHints.skills).toEqual([true, true, true]);
   });
 
+  it("merges Gemini month-year experience dates without invalid Date failures", async () => {
+    const mergeResponse = await MERGE(
+      jsonRequest("/api/cv/merge", {
+        facts: {
+          personal: {
+            fullName: "",
+            headline: "",
+            email: "",
+            phone: "",
+            address: ""
+          },
+          education: [],
+          experiences: [
+            {
+              company: `${testToken} Buroq Sakti`,
+              role: "Customer Service (Magang)",
+              description: "Membantu proses aktivasi akun dan kendala teknis pengguna.",
+              startDate: "Jan 2022",
+              endDate: "Apr 2024"
+            },
+            {
+              company: `${testToken} Current Company`,
+              role: "Web Developer",
+              description: "Mengembangkan backend dan API.",
+              startDate: "Mei 2024",
+              endDate: "Sekarang"
+            }
+          ],
+          projects: [],
+          skills: [],
+          warnings: [],
+          sourceSummary: ""
+        },
+        selected: {
+          personal: {
+            fullName: false
+          },
+          education: [],
+          experiences: [0, 1],
+          projects: [],
+          skills: []
+        }
+      })
+    );
+    const merged = await mergeResponse.json();
+
+    expect(mergeResponse.status).toBe(200);
+    expect(merged.summary.experiencesAdded).toBe(2);
+
+    const records = await prisma.experience.findMany({
+      where: {
+        company: {
+          startsWith: testToken
+        }
+      },
+      orderBy: {
+        company: "asc"
+      }
+    });
+    expect(records).toHaveLength(2);
+    const current = records.find((record) => record.company.includes("Current Company"));
+    const internship = records.find((record) => record.company.includes("Buroq Sakti"));
+    expect(current?.startDate?.toISOString().slice(0, 10)).toBe("2024-05-01");
+    expect(current?.endDate).toBeNull();
+    expect(internship?.startDate?.toISOString().slice(0, 10)).toBe("2022-01-01");
+    expect(internship?.endDate?.toISOString().slice(0, 10)).toBe("2024-04-01");
+  });
+
   it("uses the configured Gemini provider for CV extraction", async () => {
     vi.stubEnv("AI_PROVIDER", "gemini");
     vi.stubEnv("GEMINI_API_KEY", "test-key");

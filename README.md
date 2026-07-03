@@ -22,11 +22,31 @@ pnpm test
 pnpm typecheck
 pnpm prisma:generate
 pnpm prisma:migrate
+pnpm build:supabase
 ```
 
 Copy `.env.example` to `.env` for local database and provider settings. The default AI provider is `mock`.
 
 SQLite lives at `packages/database/prisma/dev.db` for local development. Run `pnpm prisma:db:create` before Prisma migration commands so the file exists at the schema-relative path Prisma expects.
+
+## Supabase
+
+Supabase/PostgreSQL deployments use `packages/database/prisma/schema.supabase.prisma`. All tables are scoped to the PostgreSQL schema named `lamar`.
+
+Set `DATABASE_URL` to your Supabase connection string with `?schema=lamar&sslmode=require`, then initialize the schema:
+
+```bash
+pnpm prisma:supabase:generate
+pnpm prisma:supabase:push
+```
+
+Build production with:
+
+```bash
+pnpm build:supabase
+```
+
+After generating the Supabase Prisma Client, run `pnpm prisma:generate` again before local SQLite development.
 
 ## Smart DOCX Worker
 

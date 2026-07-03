@@ -260,6 +260,124 @@ Input:
 ${JSON.stringify(payload, null, 2)}`;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === "object" && !Array.isArray(value));
+}
+
+function requiredKeysFromSchema(schema: unknown) {
+  if (!isRecord(schema) || !Array.isArray(schema.required)) {
+    return [];
+  }
+
+  return schema.required.filter((key): key is string => typeof key === "string");
+}
+
+function findObjectWithRequiredKeys(value: unknown, requiredKeys: string[], depth = 0): unknown {
+  if (requiredKeys.length === 0 || depth > 8) {
+    return null;
+  }
+
+  if (isRecord(value)) {
+    if (requiredKeys.every((key) => key in value)) {
+      return value;
+    }
+
+    for (const nestedValue of Object.values(value)) {
+      const nestedResult = findObjectWithRequiredKeys(nestedValue, requiredKeys, depth + 1);
+      if (nestedResult) {
+        return nestedResult;
+      }
+    }
+  }
+
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const nestedResult = findObjectWithRequiredKeys(item, requiredKeys, depth + 1);
+      if (nestedResult) {
+        return nestedResult;
+      }
+    }
+  }
+
+  return null;
+}
+
+function findJsonText(value: unknown, depth = 0): string | null {
+  if (depth > 8) {
+    return null;
+  }
+
+  if (typeof value === "string" && isPotentialJsonText(value)) {
+    return value;
+  }
+
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const text = findJsonText(item, depth + 1);
+      if (text) {
+        return text;
+      }
+    }
+  }
+
+  if (!isRecord(value)) {
+    return null;
+  }
+
+  for (const key of ["output_text", "text", "content", "output"]) {
+    const text = findJsonText(value[key], depth + 1);
+    if (text) {
+      return text;
+    }
+  }
+
+  for (const key of ["candidates", "outputs", "choices", "parts", "response", "result", "data", "message"]) {
+    const text = findJsonText(value[key], depth + 1);
+    if (text) {
+      return text;
+    }
+  }
+
+  for (const nestedValue of Object.values(value)) {
+    const text = findJsonText(nestedValue, depth + 1);
+    if (text) {
+      return text;
+    }
+  }
+
+  return null;
+}
+
+function isPotentialJsonText(value: string) {
+  const trimmed = value.trim();
+  return trimmed.startsWith("{") || trimmed.startsWith("[") || trimmed.startsWith("```");
+}
+
+function parseJsonText(text: string) {
+  const trimmed = text.trim();
+  const fencedJson = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  return safeParseJson(fencedJson?.[1] ?? trimmed);
+}
+
+function describePayloadShape(value: unknown, depth = 0): string {
+  if (depth > 2) {
+    return "...";
+  }
+
+  if (Array.isArray(value)) {
+    return `[${value.length}${value.length > 0 ? `:${describePayloadShape(value[0], depth + 1)}` : ""}]`;
+  }
+
+  if (isRecord(value)) {
+    const entries = Object.entries(value)
+      .slice(0, 8)
+      .map(([key, nestedValue]) => `${key}:${describePayloadShape(nestedValue, depth + 1)}`);
+    return `{${entries.join(",")}}`;
+  }
+
+  return typeof value;
+}
+
 export class GeminiAiProvider implements AiProvider {
   readonly name = "gemini";
 
@@ -371,22 +489,7 @@ export class GeminiAiProvider implements AiProvider {
   private async generateStructuredJson(input: { prompt: string; schema: unknown }) {
     let response: Response;
     try {
-      response = await this.fetchImpl(GEMINI_INTERACTIONS_ENDPOINT, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-goog-api-key": this.apiKey
-        },
-        body: JSON.stringify({
-          model: this.model,
-          input: input.prompt,
-          response_format: {
-            type: "text",
-            mime_type: "application/json",
-            schema: input.schema
-          }
-        })
-      });
+      response = await this.fetchWithRetry(input);
     } catch (error) {
       throw new AiProviderError("Gemini request failed. Check network access and provider configuration.", "network_error", error);
     }
@@ -400,19 +503,79 @@ export class GeminiAiProvider implements AiProvider {
       );
     }
 
-    const payload = geminiResponseSchema.parse(await response.json());
-    const text = payload.output_text?.trim()
-      ? payload.output_text
-      : payload.candidates?.[0]?.content?.parts
-      .map((part) => part.text)
-      .find((partText): partText is string => Boolean(partText?.trim()));
-
-    if (!text) {
-      throw new AiProviderError("Gemini returned an empty model output.", "empty_output");
+    const payload = await response.json();
+    const requiredKeys = requiredKeysFromSchema(input.schema);
+    const directStructuredOutput = findObjectWithRequiredKeys(payload, requiredKeys);
+    if (directStructuredOutput) {
+      return directStructuredOutput;
     }
 
-    return safeParseJson(text);
+    const wrappedPayload = geminiResponseSchema.safeParse(payload);
+    const hasWrappedOutput = wrappedPayload.success && isRecord(payload) && ("output_text" in payload || "candidates" in payload);
+
+    if (hasWrappedOutput) {
+      const text = wrappedPayload.data.output_text?.trim()
+        ? wrappedPayload.data.output_text
+        : wrappedPayload.data.candidates?.[0]?.content?.parts
+        .map((part) => part.text)
+        .find((partText): partText is string => Boolean(partText?.trim()));
+
+      if (text) {
+        const parsedText = parseJsonText(text);
+        return findObjectWithRequiredKeys(parsedText, requiredKeys) ?? parsedText;
+      }
+    }
+
+    const text = findJsonText(payload);
+    if (text) {
+      const parsedText = parseJsonText(text);
+      return findObjectWithRequiredKeys(parsedText, requiredKeys) ?? parsedText;
+    }
+
+    throw new AiProviderError(`Gemini returned an empty model output. Response shape: ${describePayloadShape(payload)}`, "empty_output", payload);
   }
+
+  private async fetchWithRetry(input: { prompt: string; schema: unknown }) {
+    let lastError: unknown;
+
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        const response = await this.fetchImpl(GEMINI_INTERACTIONS_ENDPOINT, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": this.apiKey
+          },
+          body: JSON.stringify({
+            model: this.model,
+            input: input.prompt,
+            response_format: {
+              type: "text",
+              mime_type: "application/json",
+              schema: input.schema
+            }
+          })
+        });
+
+        if (response.ok || !isRetryableProviderStatus(response.status) || attempt === 2) {
+          return response;
+        }
+
+        await new Promise((resolve) => setTimeout(resolve, 750 * (attempt + 1)));
+      } catch (error) {
+        lastError = error;
+        if (attempt < 2) {
+          await new Promise((resolve) => setTimeout(resolve, 750 * (attempt + 1)));
+        }
+      }
+    }
+
+    throw lastError;
+  }
+}
+
+function isRetryableProviderStatus(status: number) {
+  return status === 429 || status === 500 || status === 502 || status === 503 || status === 504;
 }
 
 export { DEFAULT_GEMINI_MODEL };

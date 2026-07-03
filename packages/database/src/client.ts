@@ -21,7 +21,7 @@ export const prisma =
   new PrismaClient({
     datasources: {
       db: {
-        url: process.env.DATABASE_URL?.startsWith("file:/") ? process.env.DATABASE_URL : defaultDatabaseUrl()
+        url: process.env.DATABASE_URL?.trim() || defaultDatabaseUrl()
       }
     }
   });

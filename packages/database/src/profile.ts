@@ -81,7 +81,8 @@ function parseYear(value: string): number | null {
     return null;
   }
 
-  return Number.parseInt(trimmed, 10);
+  const year = Number.parseInt(trimmed, 10);
+  return Number.isFinite(year) ? year : null;
 }
 
 function parseDate(value: string): Date | null {
@@ -91,7 +92,89 @@ function parseDate(value: string): Date | null {
     return null;
   }
 
-  return new Date(`${trimmed}T00:00:00.000Z`);
+  if (/^(present|current|now|sekarang|saat ini)$/i.test(trimmed)) {
+    return null;
+  }
+
+  const exactDate = new Date(`${trimmed}T00:00:00.000Z`);
+  if (isValidDate(exactDate)) {
+    return exactDate;
+  }
+
+  const yearMonth = trimmed.match(/^(\d{4})[-/](\d{1,2})$/);
+  if (yearMonth) {
+    return dateFromParts(Number.parseInt(yearMonth[1], 10), Number.parseInt(yearMonth[2], 10));
+  }
+
+  const monthYear = trimmed.match(/^([A-Za-zÀ-ÿ.]+)\s+(\d{4})$/);
+  if (monthYear) {
+    const month = monthNumber(monthYear[1]);
+    if (month) {
+      return dateFromParts(Number.parseInt(monthYear[2], 10), month);
+    }
+  }
+
+  const yearOnly = trimmed.match(/^(\d{4})$/);
+  if (yearOnly) {
+    return dateFromParts(Number.parseInt(yearOnly[1], 10), 1);
+  }
+
+  return null;
+}
+
+function isValidDate(value: Date) {
+  return !Number.isNaN(value.getTime());
+}
+
+function dateFromParts(year: number, month: number) {
+  if (!Number.isFinite(year) || !Number.isFinite(month) || month < 1 || month > 12) {
+    return null;
+  }
+
+  return new Date(Date.UTC(year, month - 1, 1));
+}
+
+function monthNumber(value: string) {
+  const normalized = value.toLowerCase().replace(/\./g, "");
+  const months: Record<string, number> = {
+    jan: 1,
+    january: 1,
+    januari: 1,
+    feb: 2,
+    february: 2,
+    februari: 2,
+    mar: 3,
+    march: 3,
+    maret: 3,
+    apr: 4,
+    april: 4,
+    may: 5,
+    mei: 5,
+    jun: 6,
+    june: 6,
+    juni: 6,
+    jul: 7,
+    july: 7,
+    juli: 7,
+    aug: 8,
+    august: 8,
+    agustus: 8,
+    sep: 9,
+    sept: 9,
+    september: 9,
+    oct: 10,
+    october: 10,
+    okt: 10,
+    oktober: 10,
+    nov: 11,
+    november: 11,
+    dec: 12,
+    december: 12,
+    des: 12,
+    desember: 12
+  };
+
+  return months[normalized] ?? null;
 }
 
 export async function upsertDefaultProfile(input: UpsertProfileInput): Promise<ProfileRecord> {

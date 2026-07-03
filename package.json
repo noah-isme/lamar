@@ -7,6 +7,7 @@
   "scripts": {
     "dev": "pnpm --filter @lamar/web dev",
     "build": "pnpm --filter @lamar/web build",
+    "build:supabase": "pnpm prisma:supabase:generate && pnpm --filter @lamar/web build",
     "lint": "pnpm --filter @lamar/web lint",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -17,7 +18,10 @@
     "prisma:migrate": "pnpm prisma:db:create && XDG_CACHE_HOME=/tmp/lamar-cache npm_config_ignore_workspace_root_check=true prisma migrate dev --schema packages/database/prisma/schema.prisma",
     "prisma:deploy": "pnpm prisma:db:create && XDG_CACHE_HOME=/tmp/lamar-cache prisma migrate deploy --schema packages/database/prisma/schema.prisma",
     "prisma:push": "pnpm prisma:db:create && XDG_CACHE_HOME=/tmp/lamar-cache prisma db push --schema packages/database/prisma/schema.prisma",
-    "prisma:studio": "XDG_CACHE_HOME=/tmp/lamar-cache prisma studio --schema packages/database/prisma/schema.prisma"
+    "prisma:studio": "XDG_CACHE_HOME=/tmp/lamar-cache prisma studio --schema packages/database/prisma/schema.prisma",
+    "prisma:supabase:generate": "XDG_CACHE_HOME=/tmp/lamar-cache npm_config_ignore_workspace_root_check=true prisma generate --schema packages/database/prisma/schema.supabase.prisma",
+    "prisma:supabase:push": "XDG_CACHE_HOME=/tmp/lamar-cache prisma db push --schema packages/database/prisma/schema.supabase.prisma",
+    "prisma:supabase:studio": "XDG_CACHE_HOME=/tmp/lamar-cache prisma studio --schema packages/database/prisma/schema.supabase.prisma"
   },
   "dependencies": {
     "@prisma/client": "^6.19.3"
