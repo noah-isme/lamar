@@ -98,6 +98,13 @@ const QUESTION_CATEGORIES = new Set<string>([
   "other"
 ]);
 
+const UNSAFE_BULK_SUGGESTION_CATEGORIES = new Set<string>([
+  "education",
+  "work_experience",
+  "project_experience",
+  "reference_contact"
+]);
+
 type WorkerAnalyzeResult = {
   blocks: unknown[];
   candidates: SmartFieldCandidate[];
@@ -282,6 +289,8 @@ export function enrichSmartFieldSuggestions(
 ): SmartFieldSuggestion[] {
   return candidates.map((candidate) => {
     const directAnswer = directProfileAnswer(candidate.category, profile);
+    const shouldGenerateFromContext =
+      isQuestionCategory(candidate.category) && !UNSAFE_BULK_SUGGESTION_CATEGORIES.has(candidate.category);
     const generated = directAnswer
       ? {
           answer: directAnswer,
@@ -294,12 +303,16 @@ export function enrichSmartFieldSuggestions(
             }
           ]
         }
-      : generateDraftAnswer({
+      : shouldGenerateFromContext
+        ? generateDraftAnswer({
           question: candidate.labelText,
-          context: isQuestionCategory(candidate.category)
-            ? context.filter((item) => item.category === candidate.category || item.sourceType === "cv")
-            : context
-        });
+          context: context.filter((item) => item.category === candidate.category)
+        })
+        : {
+            answer: "",
+            confidence: "low" as ConfidenceLevel,
+            evidence: []
+          };
 
     const suggestedAnswer = generated.answer.trim();
     const status: SmartFieldSuggestionStatus = !suggestedAnswer
@@ -310,7 +323,7 @@ export function enrichSmartFieldSuggestions(
 
     return {
       ...candidate,
-      confidence: suggestedAnswer ? generated.confidence : candidate.confidence,
+      confidence: suggestedAnswer ? generated.confidence : "low",
       suggestedAnswer,
       status,
       evidence: generated.evidence

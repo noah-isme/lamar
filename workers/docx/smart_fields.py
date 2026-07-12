@@ -149,6 +149,8 @@ CHECKBOX_CONTEXT_ALIASES: dict[str, list[str]] = {
     "drivingLicense": ["sim", "surat izin mengemudi", "driving license"],
 }
 
+CHECKBOX_CATEGORIES = set(CHECKBOX_CONTEXT_ALIASES)
+
 CHECKBOX_OPTION_ALIASES: dict[str, list[str]] = {
     "gender": ["laki laki", "pria", "wanita", "perempuan", "male", "female"],
     "religion": ["islam", "kristen", "katolik", "hindu", "budha", "buddha", "konghucu", "protestan", "christian"],
@@ -307,6 +309,13 @@ def alias_matches(normalized: str, alias: str) -> bool:
 def map_label(label: str) -> tuple[str, Confidence]:
     normalized = normalize_text(split_label(label))
 
+    # Full questions can contain generic aliases such as "perusahaan". Their
+    # specific intent must win over the broad structured-field alias.
+    if has_question_hint(label):
+        for category, patterns in QUESTION_CATEGORY_PATTERNS:
+            if any(pattern.search(normalized) for pattern in patterns):
+                return category, "medium"
+
     for key, aliases in PROFILE_ALIASES.items():
         for alias in aliases:
             if normalized == normalize_text(alias):
@@ -316,10 +325,6 @@ def map_label(label: str) -> tuple[str, Confidence]:
         for alias in aliases:
             if alias_matches(normalized, alias):
                 return CATEGORY_ALIASES.get(key, key), "medium"
-
-    for category, patterns in QUESTION_CATEGORY_PATTERNS:
-        if any(pattern.search(normalized) for pattern in patterns):
-            return category, "medium"
 
     if has_question_hint(label):
         return "other", "low"
@@ -366,6 +371,41 @@ def is_probable_section_heading(label: str, row_context: str) -> bool:
     alpha = "".join(character for character in text if character.isalpha())
     is_upper_heading = bool(alpha) and alpha.upper() == alpha
     return is_upper_heading
+
+
+def unique_cell_indexes(cells: Any) -> list[int]:
+    """Return the first grid index for each physical Word table cell.
+
+    python-docx expands horizontally merged cells in ``row.cells`` by returning
+    the same underlying XML cell more than once. Treating those aliases as
+    separate cells creates duplicate labels, checkbox options, and fill targets.
+    """
+    seen: set[int] = set()
+    indexes: list[int] = []
+    for index, cell in enumerate(cells):
+        identity = id(cell._tc)
+        if identity in seen:
+            continue
+        seen.add(identity)
+        indexes.append(index)
+    return indexes
+
+
+def checkbox_column_context(rows: Any, row_index: int, cell_index: int, fallback: str) -> str:
+    """Find the nearest non-checkbox heading above an option cell."""
+    for previous_row_index in range(row_index - 1, -1, -1):
+        previous_cells = rows[previous_row_index].cells
+        if cell_index >= len(previous_cells):
+            continue
+        text = visible_text(previous_cells[cell_index].text)
+        if text and not CHECKBOX_MARK_PATTERN.search(text):
+            return text
+    return fallback
+
+
+def has_nearby_checkbox_options(rows: Any, row_index: int) -> bool:
+    nearby_rows = rows[row_index : min(len(rows), row_index + 3)]
+    return any(CHECKBOX_MARK_PATTERN.search(cell.text) for row in nearby_rows for cell in row.cells)
 
 
 def strip_checkbox_marks(value: str) -> str:
@@ -495,7 +535,8 @@ def iter_table_candidates(document: Any) -> Iterable[FieldCandidate]:
             cells = row.cells
             row_context = " | ".join(visible_text(row_cell.text) for row_cell in cells if visible_text(row_cell.text))
             section_category = table_section_category(rows, row_index)
-            for cell_index, cell in enumerate(cells):
+            for cell_index in unique_cell_indexes(cells):
+                cell = cells[cell_index]
                 label = visible_text(cell.text)
                 if not label:
                     continue
@@ -519,8 +560,16 @@ def iter_table_candidates(document: Any) -> Iterable[FieldCandidate]:
                     category = section_category
                     confidence = "medium"
 
+                if (
+                    not CHECKBOX_MARK_PATTERN.search(label)
+                    and category in CHECKBOX_CATEGORIES
+                    and has_nearby_checkbox_options(rows, row_index)
+                ):
+                    continue
+
                 if CHECKBOX_MARK_PATTERN.search(label):
-                    checkbox_category, checkbox_confidence, context_label = map_checkbox(label, row_context)
+                    column_context = checkbox_column_context(rows, row_index, cell_index, row_context)
+                    checkbox_category, checkbox_confidence, context_label = map_checkbox(label, column_context)
                     segments = checkbox_option_segments(label)
                     if not segments:
                         segments = [(0, strip_checkbox_marks(label))]
@@ -533,6 +582,8 @@ def iter_table_candidates(document: Any) -> Iterable[FieldCandidate]:
                     continue
 
                 next_cell_index = cell_index + 1
+                while next_cell_index < len(cells) and cells[next_cell_index]._tc is cell._tc:
+                    next_cell_index += 1
                 if next_cell_index < len(cells) and is_empty(cells[next_cell_index].text):
                     location = DocumentLocation("table", table_index, row_index, next_cell_index)
                     target = AnswerTarget(location, "replace")
@@ -542,8 +593,9 @@ def iter_table_candidates(document: Any) -> Iterable[FieldCandidate]:
                 next_row_index = row_index + 1
                 if next_row_index < len(rows):
                     next_row_cells = rows[next_row_index].cells
-                    preferred_indexes = [cell_index] if cell_index < len(next_row_cells) else []
-                    preferred_indexes.extend(index for index in range(len(next_row_cells)) if index not in preferred_indexes)
+                    unique_targets = unique_cell_indexes(next_row_cells)
+                    preferred_indexes = [cell_index] if cell_index in unique_targets else []
+                    preferred_indexes.extend(index for index in unique_targets if index not in preferred_indexes)
                     for target_cell_index in preferred_indexes:
                         if is_empty(next_row_cells[target_cell_index].text):
                             location = DocumentLocation("table", table_index, next_row_index, target_cell_index)
@@ -560,6 +612,9 @@ def iter_paragraph_candidates(document: Any) -> Iterable[FieldCandidate]:
             continue
 
         category, confidence = map_label(label)
+
+        if is_probable_section_heading(label, label):
+            continue
 
         if CHECKBOX_MARK_PATTERN.search(label):
             checkbox_category, checkbox_confidence, context_label = map_checkbox(label)

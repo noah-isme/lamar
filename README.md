@@ -72,3 +72,33 @@ pnpm docx:smoke
 Template sessions are stored in SQLite so detected smart fields, placeholder values, and mappings can be reopened without analyzing the same DOCX again.
 
 PDF export uses LibreOffice headless when available. If LibreOffice is not on `PATH`, set `LIBREOFFICE_BIN` in `.env`; otherwise the UI shows a fallback error instead of failing silently.
+
+## Verified Application Flow
+
+The browser-driven Gemini E2E flow verifies CV import and merge, smart DOCX detection, human review, checkbox selection, and generation of the filled document.
+
+### CV facts merged into the local profile
+
+![CV facts merged into the applicant profile](docs/assets/screenshots/cv-profile-merged.png)
+
+### Smart DOCX review with grouped checkbox choices
+
+Checkboxes from the source document are presented as one mapped field with selectable options. Gender, religion, marital status, and vehicle ownership are no longer shown as separate free-text answers.
+
+![Smart DOCX detection with grouped checkbox choices](docs/assets/screenshots/smart-docx-checkbox-review.png)
+
+### Approved review and filled result
+
+Sensitive and low-confidence values remain review-gated. Only approved mappings are written to the original DOCX structure.
+
+![Approved smart DOCX review](docs/assets/screenshots/smart-docx-approved-review.png)
+
+![Filled DOCX result](docs/assets/screenshots/smart-docx-filled-result.png)
+
+Run the same visual flow locally with:
+
+```bash
+LAMAR_E2E_AI_PROVIDER=gemini pnpm exec playwright test e2e/visual-form-fill-gemini.spec.ts
+```
+
+The test requires local, private DOCX inputs and a configured `GEMINI_API_KEY`. DOCX files are excluded from version control.

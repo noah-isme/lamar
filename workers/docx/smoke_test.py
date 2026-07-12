@@ -16,8 +16,9 @@ def build_target_form(path: Path) -> None:
     document = Document()
     document.add_paragraph("FORMULIR DATA PELAMAR")
 
-    personal = document.add_table(rows=5, cols=2)
-    personal.cell(0, 0).text = "Nama lengkap"
+    personal = document.add_table(rows=5, cols=3)
+    personal.cell(0, 0).merge(personal.cell(0, 1)).text = "Nama lengkap"
+    personal.cell(0, 2).text = ""
     personal.cell(1, 0).text = "Email"
     personal.cell(2, 0).text = "No. HP"
     personal.cell(3, 0).text = "Alamat KTP"
@@ -96,6 +97,8 @@ def main() -> int:
         assert "relocation" in categories
         assert "legal_history" in categories
         assert "health_history" in categories
+        full_name_candidates = [candidate for candidate in candidates if candidate["category"] == "fullName"]
+        assert len(full_name_candidates) == 1
         assert len(candidates) >= 8
         assert any(candidate["category"] == "education" and candidate["labelText"] == "Nama" for candidate in candidates)
         assert any(candidate["category"] == "work_experience" and candidate["labelText"] == "Jabatan" for candidate in candidates)

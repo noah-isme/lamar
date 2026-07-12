@@ -37,6 +37,7 @@
     ]
   },
   "devDependencies": {
+    "@playwright/test": "^1.61.1",
     "@types/node": "^22.10.0",
     "prisma": "^6.16.0",
     "typescript": "^5.9.0",

@@ -45,6 +45,16 @@ type EditableField = SmartFieldSuggestion & {
   savedToBank: boolean;
 };
 
+type CheckboxGroup = {
+  key: string;
+  label: string;
+  fields: EditableField[];
+};
+
+type ReviewRow =
+  | { kind: "field"; field: EditableField }
+  | { kind: "checkbox"; group: CheckboxGroup };
+
 type TemplateSession = {
   id: string;
   fileName: string;
@@ -137,6 +147,43 @@ function formatLocation(target: SmartAnswerTarget) {
   }
 
   return `Paragraph ${(location.paragraphIndex ?? location.blockIndex) + 1}${checkbox}`;
+}
+
+function checkboxOptionLabel(field: EditableField) {
+  const parts = field.labelText.split(":");
+  return (parts.length > 1 ? parts.slice(1).join(":") : field.labelText).trim();
+}
+
+function checkboxGroupLabel(field: EditableField) {
+  const prefix = field.labelText.split(":", 1)[0]?.trim();
+  const mapped = mappingOptions.find(([value]) => value === field.category)?.[1];
+  return prefix && prefix.toLowerCase() !== checkboxOptionLabel(field).toLowerCase() ? prefix : (mapped ?? field.category);
+}
+
+function buildReviewRows(fields: EditableField[]): ReviewRow[] {
+  const rows: ReviewRow[] = [];
+  const groupByKey = new Map<string, CheckboxGroup>();
+
+  for (const field of fields) {
+    if (field.detectionStrategy !== "checkbox_group") {
+      rows.push({ kind: "field", field });
+      continue;
+    }
+
+    const location = field.answerTarget.location;
+    const key = [location.blockType, location.blockIndex, field.category].join(":");
+    const existing = groupByKey.get(key);
+    if (existing) {
+      existing.fields.push(field);
+      continue;
+    }
+
+    const group = { key, label: checkboxGroupLabel(field), fields: [field] };
+    groupByKey.set(key, group);
+    rows.push({ kind: "checkbox", group });
+  }
+
+  return rows;
 }
 
 function buildSessionMappings(fields: EditableField[]) {
@@ -234,6 +281,7 @@ export function SmartFieldDetection() {
   const [lastDocx, setLastDocx] = useState<{ blob: Blob; fileName: string } | null>(null);
 
   const approvedCount = useMemo(() => buildApprovedMappings(fields).length, [fields]);
+  const reviewRows = useMemo(() => buildReviewRows(fields), [fields]);
   const reviewSummary = useMemo(() => {
     const activeFields = fields.filter((field) => !field.skipped);
     return {
@@ -254,6 +302,44 @@ export function SmartFieldDetection() {
 
   function updateField(id: string, updater: (field: EditableField) => EditableField) {
     setFields((current) => current.map((field) => (field.id === id ? updater(field) : field)));
+  }
+
+  function selectCheckboxOption(group: CheckboxGroup, selectedId: string) {
+    setFields((current) =>
+      current.map((field) => {
+        if (!group.fields.some((option) => option.id === field.id)) {
+          return field;
+        }
+
+        const selected = field.id === selectedId;
+        return {
+          ...field,
+          answer: selected ? "selected" : "",
+          approved: false,
+          skipped: !selected
+        };
+      })
+    );
+  }
+
+  function setCheckboxGroupApproval(group: CheckboxGroup, approved: boolean) {
+    setFields((current) =>
+      current.map((field) =>
+        group.fields.some((option) => option.id === field.id) && field.answer.trim()
+          ? { ...field, approved, skipped: false }
+          : field
+      )
+    );
+  }
+
+  function skipCheckboxGroup(group: CheckboxGroup) {
+    setFields((current) =>
+      current.map((field) =>
+        group.fields.some((option) => option.id === field.id)
+          ? { ...field, answer: "", approved: false, skipped: true }
+          : field
+      )
+    );
   }
 
   async function loadSessions() {
@@ -701,7 +787,87 @@ export function SmartFieldDetection() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 bg-white">
-              {fields.map((field) => (
+              {reviewRows.map((row) => {
+                if (row.kind === "checkbox") {
+                  const { group } = row;
+                  const selected = group.fields.find((field) => field.answer.trim());
+                  const representative = selected ?? group.fields[0];
+                  const allSkipped = group.fields.every((field) => field.skipped);
+                  const approved = Boolean(selected?.approved);
+
+                  return (
+                    <tr key={group.key} className={allSkipped ? "bg-slate-50 text-slate-500" : undefined}>
+                      <td className="align-top px-3 py-3">
+                        <p className="font-medium text-slate-900">{group.label}</p>
+                        <p className="mt-1 text-xs text-slate-500">checkbox group · {group.fields.length} options</p>
+                        {representative.isSensitive ? (
+                          <span className="mt-2 inline-flex rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700">
+                            Sensitive
+                          </span>
+                        ) : null}
+                      </td>
+                      <td className="align-top px-3 py-3 text-sm text-slate-700">
+                        {mappingOptions.find(([value]) => value === representative.category)?.[1] ?? representative.category}
+                      </td>
+                      <td className="align-top px-3 py-3">
+                        <select
+                          aria-label={`${group.label} answer`}
+                          value={selected?.id ?? ""}
+                          onChange={(event) => selectCheckboxOption(group, event.target.value)}
+                          className="w-full rounded-md border border-slate-300 bg-white px-2 py-2 text-sm text-slate-800"
+                        >
+                          <option value="">Choose an option</option>
+                          {group.fields.map((option) => (
+                            <option key={option.id} value={option.id}>
+                              {checkboxOptionLabel(option)}
+                            </option>
+                          ))}
+                        </select>
+                        <p className="mt-2 text-xs text-slate-500">Selecting an option checks its original DOCX checkbox.</p>
+                      </td>
+                      <td className="align-top px-3 py-3 text-xs text-slate-600">
+                        {selected ? formatLocation(selected.answerTarget) : `${group.fields.length} checkbox targets`}
+                      </td>
+                      <td className="align-top px-3 py-3">
+                        <ConfidenceBadge confidence={selected?.confidence ?? "low"} />
+                      </td>
+                      <td className="align-top px-3 py-3">
+                        <span className={`inline-flex rounded-full border px-2 py-0.5 text-xs font-medium ${statusClassName({
+                          ...representative,
+                          approved,
+                          skipped: allSkipped,
+                          status: selected ? representative.status : "needs_user_input"
+                        })}`}>
+                          {allSkipped ? "Skipped" : approved ? "Approved" : selected ? "Needs confirmation" : "Choose option"}
+                        </span>
+                      </td>
+                      <td className="align-top px-3 py-3">
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setCheckboxGroupApproval(group, !approved)}
+                            disabled={!selected}
+                            className="inline-flex items-center gap-1 rounded-md border border-slate-300 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:text-slate-400"
+                          >
+                            <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                            {approved ? "Unapprove" : "Approve"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => skipCheckboxGroup(group)}
+                            className="inline-flex items-center gap-1 rounded-md border border-slate-300 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                          >
+                            <SkipForward className="h-3.5 w-3.5" aria-hidden="true" />
+                            Skip
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                }
+
+                const field = row.field;
+                return (
                 <tr key={field.id} className={field.skipped ? "bg-slate-50 text-slate-500" : undefined}>
                   <td className="align-top px-3 py-3">
                     <p className="font-medium text-slate-900">{field.labelText}</p>
@@ -787,7 +953,8 @@ export function SmartFieldDetection() {
                     </div>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>

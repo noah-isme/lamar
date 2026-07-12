@@ -78,4 +78,36 @@ describe("smart docx enrichment", () => {
     expect(suggestion.suggestedAnswer).toBe("Open to relocation after review.");
     expect(suggestion.status).toBe("requires_confirmation");
   });
+
+  it("does not paste an entire repeated section into a structured sub-field", () => {
+    const [suggestion] = enrichSmartFieldSuggestions(
+      [
+        {
+          id: "field-company",
+          labelText: "Nama perusahaan",
+          normalizedLabel: "nama perusahaan",
+          category: "work_experience",
+          answerTarget: baseTarget,
+          detectionStrategy: "next_row_empty_cell",
+          confidence: "medium",
+          isSensitive: false
+        }
+      ],
+      profile,
+      [
+        {
+          sourceType: "cv",
+          category: "work_experience",
+          summary: "Full CV work history.",
+          content: "Company A\nRole A\n\nCompany B\nRole B",
+          confidence: "medium"
+        }
+      ]
+    );
+
+    expect(suggestion.suggestedAnswer).toBe("");
+    expect(suggestion.confidence).toBe("low");
+    expect(suggestion.status).toBe("needs_user_input");
+    expect(suggestion.evidence).toEqual([]);
+  });
 });
